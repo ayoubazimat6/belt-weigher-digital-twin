@@ -55,7 +55,8 @@ export function defaultInputs() {
   return {
     vSet: 2.0,        // consigne de vitesse, m/s
     qSet: 25,         // charge linéique au chargement, kg/m
-    profile: 'constant', // constant | ramp | sine | lumps | irregular | empty
+    profile: 'constant', // constant | ramp | sine | lumps | irregular | empty | external
+    qExt: 0,          // charge imposée par un convoyeur amont (profil external), kg/m
     running: true,    // marche convoyeur
     // perturbations
     vibAmp: 0,        // N, amplitude des vibrations sur le pont

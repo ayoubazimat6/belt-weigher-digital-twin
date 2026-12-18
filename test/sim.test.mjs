@@ -112,3 +112,21 @@ test('Tous les scénarios s’exécutent 90 s sans valeur non finie', () => {
     for (const [k, v] of Object.entries(sim.s)) if (typeof v === 'number') assert.ok(Number.isFinite(v), `${sc.id} ${k}=${v}`);
   }
 });
+
+// --- Installation à deux convoyeurs ---------------------------------------
+import { Plant } from '../js/plant.js';
+test('CV-102 reçoit le débit de CV-101 (q2 = ṁ1 / V2)', () => {
+  const P = new Plant();
+  P.cv1.preload(25);
+  for (let i = 0; i < Math.round(60 / DT); i++) P.step();
+  near(P.chute * 3.6, 180, 9, 'débit goulotte (t/h)');
+  near(P.cv2.qAt(P.cv2.p.convLength - 0.5), 180 / 3.6 / 2.5, 0.8, 'charge sur CV-102 (kg/m)');
+});
+test('Verrouillage : arrêt de CV-102 → arrêt de CV-101', () => {
+  const P = new Plant();
+  for (let i = 0; i < 500; i++) P.step();
+  P.cv2.setInputs({ running: false });
+  for (let i = 0; i < 50; i++) P.step();
+  assert.equal(P.interlock, true);
+  assert.equal(P.cv1.u.running, false);
+});

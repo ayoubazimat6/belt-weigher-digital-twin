@@ -140,6 +140,7 @@ export class Simulator {
     if (!u.running && this.vReal < 0.01) return 0;
     switch (u.profile) {
       case 'empty': return 0;
+      case 'external': return u.qExt || 0; // alimentation par un convoyeur amont
       case 'ramp': return u.qSet * Math.min(1, t / 60);
       case 'sine': return u.qSet * (1 + 0.3 * Math.sin(2 * Math.PI * t / 20));
       case 'lumps': {
@@ -198,10 +199,13 @@ export class Simulator {
     // transport sans diffusion : la matière est fixe dans le repère bande (anneau de longueur L)
     const qFeed = this.feedLoad();
     const Pold = this.P;
+    this.outRate = 0;
     this.P += ds;
     if (ds > 0) {
       // déchargement en tête : section de bande qui franchit x = L
-      this.Mdelivered += this.sweep(L - this.P, L - Pold, 0) * 1e-3;
+      const out = this.sweep(L - this.P, L - Pold, 0);
+      this.Mdelivered += out * 1e-3;
+      this.outRate = out / dt;                        // kg/s déchargés en tête
       // chargement : section qui passe sous la trémie x = feedPos
       this.sweep(p.feedPos - this.P, p.feedPos - Pold, qFeed);
     }
@@ -351,6 +355,8 @@ export class Simulator {
       D_theo: s.D_theo, D_calculated: s.D_calculated,
       M_totalized: s.M_totalized, M_theo: s.M_theo,
       errDrel: s.errDrel, errM: s.errM, errMrel: s.errMrel, mv1: s.mv1, mv2: s.mv2,
+      al: Object.keys(this.alarms).filter(k => this.alarms[k].level === 'alarm').join(' '),
+      ...(this.recordExtra ? this.recordExtra() : {}),
     });
     if (this.hist.length > HIST_MAX) this.hist.shift();
   }

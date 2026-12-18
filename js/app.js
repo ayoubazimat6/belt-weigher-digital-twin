@@ -1,349 +1,276 @@
-// Interface Web du PoC : boucle temps réel, tableau de bord, tendances, commandes.
-import { Simulator, SCENARIOS, PROFILES, DT } from './sim.js';
-import { PARAM_DEFS, defaultParams, defaultInputs } from './params.js';
-import { COMPONENTS } from './components.js';
+// Orchestrateur de l'interface : mise en page par section, sélection synchronisée, boucle temps réel.
+import { Plant } from './plant.js';
+import { DT, SCENARIOS } from './sim.js';
+import { PARAM_DEFS, defaultParams } from './params.js';
+import { ASSET, SITE } from './data/assets.js';
+import { store, select } from './store.js';
+import { $, f, esc, fmtTime } from './ui/util.js';
+import { renderInspector, updateInspectorLive, setInspectorTab } from './ui/inspector.js';
+import { egoSVG, fullSVG, KG_LEGEND } from './ui/kg.js';
+import { PID_SVG, PID_LEGEND, updatePID } from './ui/pid.js';
+import { CHARTS, buildCharts, drawCharts } from './ui/trends.js';
+import { renderEqs, updateEqLive, openEq, renderChain, updateChain, renderReport, buildDrawer, syncDrawer, PERT } from './ui/panels.js';
+import { insights, health, renderDiag } from './ui/diagnostics.js';
 
-const $ = id => document.getElementById(id);
-const f = (v, d = 1) => ((Number.isFinite(v) && Math.abs(v) >= 0.5 * 10 ** -d) ? v : 0).toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-// couleur CSS résolue (light-dark() inclus) pour le canvas
-const probe = document.createElement('i'); probe.style.display = 'none'; document.body.appendChild(probe);
-const css = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
-
-// ---------------------------------------------------------------- état
-const saved = window.claude?.hot?.data || {};
-const sim = new Simulator({ ...defaultParams(), ...(saved.p || {}) }, { ...defaultInputs(), ...(saved.u || {}) });
-let running = true, speed = 1, win = 60, scenario = null, scene = null;
-window.claude?.hot?.snapshot?.(() => ({ p: sim.p, u: sim.u }));
-
-// ---------------------------------------------------------------- KPI
-const KPIS = [
-  { id: 'D', cls: 'main', k: 'Débit calculé (contrôleur)', unit: 't/h', d: 1, v: s => s.D_calculated, r: s => `théorique ${f(s.D_theo, 1)} t/h · écart <span class="e ${s.errDrel >= 0 ? 'pos' : 'neg'}">${s.errDrel >= 0 ? '+' : ''}${f(s.errDrel, 2)} %</span>` },
-  { id: 'Q', k: 'Charge linéique', unit: 'kg/m', d: 2, v: s => s.Q_calibrated, r: s => `réelle ${f(s.Q_real, 2)} kg/m` },
-  { id: 'V', k: 'Vitesse de bande', unit: 'm/s', d: 3, v: s => s.V_measured, r: s => `réelle ${f(s.V_real, 3)} m/s` },
-  { id: 'M', k: 'Totalisateur', unit: 't', d: 3, v: s => s.M_totalized, r: s => `théorique ${f(s.M_theo, 3)} t` },
-  { id: 'E', k: 'Écart de totalisation', unit: 'kg', d: 1, v: s => s.errM * 1000, r: s => `${s.errMrel >= 0 ? '+' : ''}${f(s.errMrel, 2)} % de la masse théorique` },
-];
-$('kpis').innerHTML = KPIS.map(k => `<div class="kpi ${k.cls || ''}"><div class="k">${k.k}</div><div class="v"><span id="kv-${k.id}">–</span><small>${k.unit}</small></div><div class="r" id="kr-${k.id}"></div></div>`).join('');
-
-// ---------------------------------------------------------------- commandes
-$('profile').innerHTML = Object.entries(PROFILES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
-const PERT = [
-  { key: 'vibAmp', label: 'Vibrations sur le pont (amplitude)', min: 0, max: 400, step: 5, unit: 'N', d: 0 },
-  { key: 'vibFreq', label: 'Fréquence des vibrations', min: 1, max: 24, step: 0.5, unit: 'Hz', d: 1, neutral: true },
-  { key: 'cellNoise', label: 'Bruit des cellules (écart-type)', min: 0, max: 0.5, step: 0.01, unit: '% PE', d: 2 },
-  { key: 'zeroDrift', label: 'Dérive du zéro (LC1)', min: -2, max: 2, step: 0.05, unit: 'kg/min', d: 2 },
-  { key: 'cell1Gain', label: 'Erreur de gain LC1', min: -10, max: 10, step: 0.1, unit: '%', d: 1 },
-  { key: 'cell2Gain', label: 'Erreur de gain LC2', min: -10, max: 10, step: 0.1, unit: '%', d: 1 },
-  { key: 'buildup', label: 'Encrassement du pont peseur', min: 0, max: 40, step: 0.5, unit: 'kg', d: 1 },
-  { key: 'misalign', label: 'Désalignement latéral de la bande', min: -0.2, max: 0.2, step: 0.01, unit: 'm', d: 2 },
-  { key: 'slip', label: 'Glissement de la roue de mesure', min: 0, max: 10, step: 0.1, unit: '%', d: 1 },
-  { key: 'missPulses', label: 'Impulsions perdues', min: 0, max: 50, step: 1, unit: '%', d: 0 },
-  { key: 'cell2Fault', label: 'Cellule LC2 hors service', bool: true },
-  { key: 'speedLoss', label: 'Perte du signal vitesse', bool: true },
-];
-$('pertList').innerHTML = PERT.map(p => p.bool
-  ? `<label class="pchk" id="pw-${p.key}"><input type="checkbox" id="pi-${p.key}"> ${p.label}</label>`
-  : `<div class="slider" id="pw-${p.key}"><label for="pi-${p.key}">${p.label}</label><input type="range" id="pi-${p.key}" min="${p.min}" max="${p.max}" step="${p.step}"><output id="po-${p.key}"></output></div>`).join('');
-for (const p of PERT) {
-  $('pi-' + p.key).addEventListener('input', e => { sim.setInputs({ [p.key]: p.bool ? e.target.checked : +e.target.value }); syncControls(); });
-}
-$('btnClearPert').addEventListener('click', e => {
-  e.preventDefault();
-  const d = defaultInputs(), patch = {};
-  for (const p of PERT) patch[p.key] = d[p.key];
-  sim.setInputs(patch); syncControls();
-});
-$('vSet').addEventListener('input', e => { sim.setInputs({ vSet: +e.target.value }); syncControls(); });
-$('qSet').addEventListener('input', e => { sim.setInputs({ qSet: +e.target.value }); syncControls(); });
-$('profile').addEventListener('change', e => sim.setInputs({ profile: e.target.value }));
-$('btnBelt').addEventListener('click', () => { sim.setInputs({ running: !sim.u.running }); syncControls(); });
-$('btnZero').addEventListener('click', () => sim.startZero());
-$('btnTot').addEventListener('click', () => sim.resetTotal());
-
-let lastU = '';
-function syncControls() {
-  const u = sim.u;
-  lastU = JSON.stringify(u);
-  $('vSet').max = sim.p.vMax;
-  $('vSet').value = u.vSet; $('vSetOut').textContent = f(u.vSet, 2) + ' m/s';
-  $('qSet').value = u.qSet; $('qSetOut').textContent = f(u.qSet, 1) + ' kg/m';
-  $('profile').value = u.profile;
-  const b = $('btnBelt');
-  b.classList.toggle('on', u.running); b.setAttribute('aria-pressed', u.running);
-  b.textContent = u.running ? 'Convoyeur en marche' : 'Convoyeur arrêté';
-  const d = defaultInputs();
-  for (const p of PERT) {
-    const el = $('pi-' + p.key), active = !p.neutral && u[p.key] !== d[p.key];
-    if (p.bool) el.checked = !!u[p.key]; else { el.value = u[p.key]; $('po-' + p.key).textContent = f(u[p.key], p.d) + ' ' + p.unit; }
-    $('pw-' + p.key).classList.toggle('active', active);
+// ------------------------------------------------------------------ simulation
+const P = new Plant();
+let running = true, speed = 1, win = 120, scene = null, kgFocus = 'WIQ-101', kgFull = false;
+let D = { list: [], I: {} }, HL = {};
+function startFilled() {
+  const u = P.cv1.u;
+  if (u.running && u.profile !== 'empty') {
+    P.cv1.preload(u.qSet);
+    P.cv2.preload(u.qSet * u.vSet / P.cv2.u.vSet); P.chute = u.qSet * u.vSet;
   }
 }
+startFilled();
 
-// ---------------------------------------------------------------- barre d'exécution
+// ------------------------------------------------------------------ navigation et mise en page
+const NAV = [
+  ['overview', 'Vue d’ensemble', 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z'],
+  ['twin', 'Jumeau 3D', 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5'],
+  ['pid', 'P&ID', 'M3 7h5v4H3zM16 13h5v4h-5zM8 9h4v6h4M10 4v5'],
+  ['kg', 'Graphe de connaissances', 'M6 6m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M18 7m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M12 18m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M8 7.5l2.6 8.2M15.6 8.4l-2.4 7.3M8.5 6.2h7'],
+  ['instr', 'Instrumentation', 'M12 14l4-5M3.5 18a9 9 0 1 1 17 0z'],
+  ['trends', 'Tendances', 'M3 20h18M4 16l5-6 4 3 7-8'],
+  ['diag', 'Diagnostics', 'M3 12h4l2-6 4 12 2-6h6'],
+  ['eq', 'Équations / Modèle', 'M18 5H7l6 7-6 7h11'],
+  ['reports', 'Rapports', 'M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5'],
+];
+$('nav').innerHTML = NAV.map(([k, l, d]) => `<button data-nav="${k}" title="${esc(l)}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg><span>${esc(l)}</span>${k === 'diag' ? '<b class="nb" id="navBadge"></b>' : ''}</button>`).join('') +
+  '<div class="foot">Toutes les valeurs sont simulées. Tags et métadonnées : exemples structurés (inspiration CFIHOS / ISA 5.1).</div>';
+
+const PANELS = { stage: 'pStage', insp: 'pInsp', kg: 'pKG', pid: 'pPID', trends: 'pTrends', eq: 'pEq', instr: 'pInstr', diag: 'pDiag', report: 'pReport' };
+const C3 = 'minmax(0,1fr) minmax(0,1fr) 390px';
+const LAYOUT = {
+  overview: [C3, '"stage stage insp" "stage stage kg" "pid pid eq" "trends trends eq"', 'calc(33vh - 10px) calc(33vh - 10px) 420px 290px'],
+  twin: ['minmax(0,1fr) 390px', '"stage insp" "stage kg"', 'calc(50vh - 46px) calc(50vh - 46px)'],
+  pid: [C3, '"pid pid insp" "stage kg insp"', 'calc(54vh - 40px) calc(38vh - 30px)'],
+  kg: [C3, '"kg kg insp" "stage pid insp"', 'calc(56vh - 40px) calc(36vh - 30px)'],
+  instr: [C3, '"instr instr insp" "stage kg insp"', 'auto calc(40vh - 30px)'],
+  trends: [C3, '"trends trends insp" "stage kg insp"', 'calc(60vh - 40px) calc(32vh - 30px)'],
+  diag: [C3, '"diag diag insp" "stage kg insp"', 'calc(60vh - 40px) calc(32vh - 30px)'],
+  eq: [C3, '"eq eq insp" "stage kg insp"', 'calc(60vh - 40px) calc(32vh - 30px)'],
+  reports: [C3, '"report report insp" "stage trends insp"', 'auto calc(40vh - 30px)'],
+};
+function layout(section) {
+  const [cols, areas, rows] = LAYOUT[section];
+  const ws = $('ws');
+  ws.style.gridTemplateColumns = cols; ws.style.gridTemplateAreas = areas; ws.style.gridTemplateRows = rows;
+  for (const [area, id] of Object.entries(PANELS)) {
+    const on = areas.includes('"' + area + ' ') || areas.includes(' ' + area + ' ') || areas.includes(' ' + area + '"') || areas.includes('"' + area + '"');
+    $(id).hidden = !on; $(id).style.gridArea = on ? area : '';
+  }
+  document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === section));
+  kgFull = section === 'kg';
+  renderAll();
+  scene?.resize();
+}
+
+// ------------------------------------------------------------------ squelettes des panneaux
+$('pKG').innerHTML = `<div class="ph"><h2>Graphe de connaissances <span class="muted" id="kgSub"></span></h2><div class="tools"><div class="seg sm"><button data-kg="ego" class="on">Voisinage</button><button data-kg="full">Complet</button></div></div></div><div class="kg" id="kg"></div>${KG_LEGEND}`;
+$('pPID').innerHTML = `<div class="ph"><h2>P&amp;ID <span class="muted">· U-100 ligne de transfert</span></h2><div class="tools"><span class="muted small">Cliquez un symbole pour le localiser en 3D</span></div></div><div class="pid" id="pid">${PID_SVG}</div>${PID_LEGEND}`;
+$('pTrends').innerHTML = `<div class="ph"><h2>Tendances <span class="muted" id="trSub"></span></h2><div class="tools"><div class="seg sm"><button data-win="60">1 min</button><button data-win="120" class="on">2 min</button><button data-win="300">5 min</button><button data-win="900">15 min</button></div></div></div><div class="pb" id="trends"></div>`;
+$('pEq').innerHTML = `<div class="ph"><h2>Modèle mathématique <span class="muted" id="eqSub"></span></h2><div class="tools"><button class="chipbtn" data-nav="eq">Tout voir</button></div></div><div class="pb" id="eqs"></div>`;
+$('pInstr').innerHTML = `<div class="ph"><h2>Instrumentation <span class="muted">· chaîne de mesure CV-101</span></h2></div><div class="pb" id="chain"></div>`;
+$('pDiag').innerHTML = `<div class="ph"><h2>Diagnostics &amp; maintenance</h2><div class="tools"><button class="chipbtn acc" id="btnSim2">Injecter un défaut</button></div></div><div class="pb" id="diag"></div>`;
+$('pReport').innerHTML = `<div class="ph"><h2>Rapports</h2></div><div class="pb" id="report"></div>`;
+buildDrawer($('drawerBody'));
+
+// ------------------------------------------------------------------ rendu
+let chartList = [];
+function renderTrends() {
+  const sec = store.state.section, sel = store.state.sel;
+  const full = sec === 'trends';
+  chartList = full ? CHARTS : (() => { const r = CHARTS.filter(c => !c.timeline && c.tags.includes(sel)); return (r.length ? r : CHARTS).slice(0, 2); })();
+  $('trSub').textContent = full ? '· toutes les grandeurs' : `· liées à ${sel || 'la sélection'}`;
+  buildCharts($('trends'), chartList, sel, () => drawCharts(chartList, P.cv1.hist, P.t, win));
+  drawCharts(chartList, P.cv1.hist, P.t, win);
+}
+function renderKG() {
+  const active = new Set([...Object.keys(P.cv1.alarms).map(k => 'a:' + k), ...P.activeFaults().map(k => 'f:' + k), ...(P.interlock ? ['a:INTERLOCK'] : [])]);
+  $('kg').innerHTML = kgFull ? fullSVG(kgFocus, active) : egoSVG(kgFocus, active);
+  $('kgSub').textContent = kgFull ? '· 6 familles de nœuds' : `· voisinage de ${kgFocus.replace(/^[a-z]:/, '')}`;
+  document.querySelectorAll('[data-kg]').forEach(b => b.classList.toggle('on', (b.dataset.kg === 'full') === kgFull));
+}
+function renderAll() {
+  const { sel, section } = store.state;
+  if (document.activeElement?.id !== 'noteTxt') renderInspector($('pInsp'), P, sel, D, HL);
+  renderKG();
+  renderTrends();
+  renderEqs($('eqs'), P, sel, section === 'eq');
+  $('eqSub').textContent = section === 'eq' ? '· 11 relations' : `· liées à ${sel || '—'}`;
+  renderChain($('chain'), sel);
+  if (section === 'diag') renderDiag($('diag'), P, D, HL, sel);
+  if (section === 'reports') renderReport($('report'), P);
+  updatePID($('pid'), P, sel, warnTags());
+}
+const warnTags = () => new Set(Object.entries(HL).filter(([, v]) => v < 100).map(([t]) => t));
+
+store.on((s, prev) => {
+  if (s.section !== prev.section) { try { history.replaceState(null, '', '#' + s.section); } catch { } layout(s.section); return; }
+  if (s.sel !== prev.sel) {
+    if (s.sel) kgFocus = s.sel;
+    scene?.select(s.sel);
+    if (s.sel) scene?.focus(s.sel);
+    renderAll();
+  }
+});
+
+// ------------------------------------------------------------------ interactions (délégation)
+document.addEventListener('click', e => {
+  if (e.target.id === 'eqModal') { $('eqModal').hidden = true; return; }
+  if (e.target.id === 'btnAlignLw') { P.cv1.setParams({ ctrlLw: +P.cv1.LwPhys().toFixed(3) }); renderEqs($('eqs'), P, store.state.sel, true); return; }
+  if (e.target.id === 'btnCopyRep' || e.target.id === 'btnCopyCsv') {
+    const txt = e.target.id === 'btnCopyRep' ? $('repTxt').textContent : P.cv1.csv();
+    navigator.clipboard.writeText(txt).then(() => { $('repMsg').textContent = 'Copié dans le presse-papiers.'; }, () => { $('repMsg').textContent = 'Copie refusée par le navigateur.'; });
+    return;
+  }
+  const t = e.target.closest('[data-pick],[data-nav],[data-eq],[data-itab],[data-node],[data-kg],[data-win],[data-speed],[data-view],[data-close],g[data-tag]');
+  if (!t) return;
+  const d = t.dataset;
+  if (d.pick) select(d.pick);
+  else if (d.nav) store.set({ section: d.nav });
+  else if (d.eq) openEq(d.eq, P);
+  else if (d.itab) { setInspectorTab(d.itab); renderInspector($('pInsp'), P, store.state.sel, D, HL); }
+  else if (d.node) { if (ASSET[d.node]) select(d.node); else { kgFocus = d.node; renderKG(); } }
+  else if (d.kg) { kgFull = d.kg === 'full'; renderKG(); }
+  else if (d.win) { win = +d.win; document.querySelectorAll('[data-win]').forEach(b => b.classList.toggle('on', b === t)); drawCharts(chartList, P.cv1.hist, P.t, win); }
+  else if (d.speed) { speed = +d.speed; document.querySelectorAll('[data-speed]').forEach(b => b.classList.toggle('on', b === t)); }
+  else if (d.view) { scene?.view(d.view); document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b === t)); }
+  else if ('close' in d) $('eqModal').hidden = true;
+  else if (d.tag) select(d.tag);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('eqModal').hidden = true; $('drawer').hidden = true; } });
+document.addEventListener('input', e => {
+  if (e.target.id === 'noteTxt') {
+    try { const n = JSON.parse(localStorage.getItem('tsp3notes') || '{}'); n[e.target.dataset.tag] = e.target.value; localStorage.setItem('tsp3notes', JSON.stringify(n)); } catch { }
+  }
+});
 $('btnRun').addEventListener('click', () => {
   running = !running;
-  $('btnRun').textContent = running ? 'Pause' : 'Reprendre';
-  $('btnRun').setAttribute('aria-pressed', running);
+  $('runIcon').setAttribute('d', running ? 'M7 5h3v14H7zM14 5h3v14h-3z' : 'M7 4l13 8-13 8z');
+  $('btnRun').setAttribute('aria-label', running ? 'Pause' : 'Reprendre');
 });
-$('btnReset').addEventListener('click', () => {
-  if (scenario) sim.loadScenario(scenario); else { sim.reset(); startFilled(); }
-  syncControls();
+$('btnLabels').addEventListener('click', e => { const b = e.currentTarget, on = !b.classList.contains('on'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); scene?.setLabels(on); });
+const toggleDrawer = () => { $('drawer').hidden = !$('drawer').hidden; syncDrawer(P); };
+$('btnSim').addEventListener('click', toggleDrawer);
+$('btnSim2').addEventListener('click', toggleDrawer);
+$('drawerClose').addEventListener('click', () => { $('drawer').hidden = true; });
+
+// tiroir de commandes
+const U = patch => { P.cv1.setInputs(patch); syncDrawer(P); };
+$('btnCV1').addEventListener('click', () => { if (P.interlock && !P.cv1.u.running) { P.cv1.log('alarm', 'Démarrage CV-101 refusé : CV-102 arrêté'); return; } U({ running: !P.cv1.u.running }); });
+$('btnCV2').addEventListener('click', () => { P.cv2.setInputs({ running: !P.cv2.u.running }); P.cv1.log('cmd', 'CV-102 ' + (P.cv2.u.running ? 'démarré' : 'arrêté')); syncDrawer(P); });
+$('vSet').addEventListener('input', e => U({ vSet: +e.target.value }));
+$('qSet').addEventListener('input', e => U({ qSet: +e.target.value }));
+$('v2Set').addEventListener('input', e => { P.cv2.setInputs({ vSet: +e.target.value }); syncDrawer(P); });
+$('profile').addEventListener('change', e => U({ profile: e.target.value }));
+$('btnZero').addEventListener('click', () => P.cv1.startZero());
+$('btnTot').addEventListener('click', () => { P.cv1.resetTotal(); P.cv2.resetTotal(); });
+$('scen').addEventListener('change', () => syncDrawer(P));
+$('btnScen').addEventListener('click', () => {
+  const sc = SCENARIOS[+$('scen').value];
+  P.cv1.loadScenario(sc); P.cv2.reset(); P.cv2.setInputs({ running: true }); P.interlock = false; P.chute = 0;
+  if (sc.preload === undefined) startFilled(); else P.cv2.preload(sc.preload * 2 / P.cv2.u.vSet);
+  running = true; syncDrawer(P); renderAll();
 });
-document.querySelectorAll('[data-speed]').forEach(b => b.addEventListener('click', () => {
-  speed = +b.dataset.speed;
-  document.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b));
-}));
+for (const p of PERT) $('pi-' + p.key).addEventListener('input', e => U({ [p.key]: p.bool ? e.target.checked : +e.target.value }));
+$('btnClear').addEventListener('click', () => U({ vibAmp: 0, cellNoise: 0, zeroDrift: 0, cell1Gain: 0, cell2Gain: 0, buildup: 0, misalign: 0, slip: 0, missPulses: 0, cell2Fault: false, speedLoss: false }));
+$('btnReset').addEventListener('click', () => { P.reset(); P.cv2.setInputs({ running: true }); startFilled(); syncDrawer(P); renderAll(); });
+$('btnDefaults').addEventListener('click', () => { P.cv1.p = defaultParams(); P.reset(); startFilled(); scene?.build(P.cv1.p); scene?.select(store.state.sel); renderAll(); });
 
-// ---------------------------------------------------------------- onglets
-function showTab(name) {
-  document.querySelectorAll('.tabbar button').forEach(b => { const on = b.dataset.tab === name; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === 'tab-' + name));
-  try { localStorage.setItem('tsp3tab', name); } catch { }
-  drawCharts();
-}
-document.querySelectorAll('.tabbar button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
-try { const t = localStorage.getItem('tsp3tab'); if (t && $('tab-' + t)) showTab(t); } catch { }
-
-// ---------------------------------------------------------------- tendances
-const CHARTS = [
-  { t: 'Débit (t/h)', s: [['D_theo', 'Théorique (Q réel × V réelle)', '--phys', 1], ['D_calculated', 'Calculé par le contrôleur', '--meas']] },
-  { t: 'Charge linéique (kg/m)', s: [['Q_real', 'Réelle sur le pont', '--phys', 1], ['Q_raw', 'Brute (non filtrée)', '--raw'], ['Q_calibrated', 'Filtrée et étalonnée', '--meas']] },
-  { t: 'Vitesse de bande (m/s)', s: [['V_real', 'Réelle', '--phys', 1], ['V_measured', 'Mesurée (impulsions)', '--meas']] },
-  { t: 'Totalisation (t)', s: [['M_theo', 'Théorique', '--phys', 1], ['M_totalized', 'Totalisateur', '--meas']] },
-  { t: 'Écarts mesuré − théorique (%)', s: [['errDrel', 'Débit', '--meas'], ['errMrel', 'Totalisation', '--acc']], zero: true },
-  { t: 'Signaux des cellules (mV)', s: [['mv1', 'LC1 gauche', '--acc'], ['mv2', 'LC2 droite', '--meas']] },
-];
-$('charts').innerHTML = CHARTS.map((c, i) => `<div class="chart"><h3>${c.t}</h3><div class="leg" id="leg${i}"></div><canvas id="cv${i}"></canvas></div>`).join('');
-let hover = null;
-CHARTS.forEach((c, i) => {
-  const cv = $('cv' + i);
-  cv.addEventListener('pointermove', e => { const b = cv.getBoundingClientRect(); hover = (e.clientX - b.left) / b.width; drawCharts(); });
-  cv.addEventListener('pointerleave', () => { hover = null; drawCharts(); });
-});
-document.querySelectorAll('[data-win]').forEach(b => b.addEventListener('click', () => {
-  win = +b.dataset.win;
-  document.querySelectorAll('[data-win]').forEach(x => x.classList.toggle('on', x === b));
-  drawCharts();
-}));
-const chartsRO = new ResizeObserver(() => drawCharts());
-chartsRO.observe($('charts'));
-
-function drawCharts() {
-  if (!$('tab-trends').classList.contains('on')) return;
-  const H = sim.hist;
-  const tEnd = Math.max(win, sim.t), tStart = tEnd - win;
-  let i0 = H.findIndex(h => h.t >= tStart); if (i0 < 0) i0 = H.length;
-  const data = H.slice(Math.max(0, i0 - 1));
-  const ink = css('--muted'), grid = css('--line');
-  const hoverT = hover === null ? null : tStart + hover * win;
-  let hi = data.length - 1;
-  if (hoverT !== null) { hi = data.findIndex(h => h.t >= hoverT); if (hi < 0) hi = data.length - 1; }
-  CHARTS.forEach((c, ci) => {
-    const cv = $('cv' + ci), dpr = Math.min(2, devicePixelRatio || 1);
-    const W = cv.clientWidth, Hh = cv.clientHeight;
-    if (!W) return;
-    if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr); }
-    const g = cv.getContext('2d');
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.clearRect(0, 0, W, Hh);
-    let lo = Infinity, hi2 = -Infinity;
-    for (const h of data) for (const [k] of c.s) { const v = h[k]; if (v < lo) lo = v; if (v > hi2) hi2 = v; }
-    if (!Number.isFinite(lo)) { lo = 0; hi2 = 1; }
-    if (c.zero || lo > 0) lo = Math.min(lo, 0);
-    if (hi2 - lo < 1e-6) { hi2 += 0.5; lo -= 0.5; }
-    const pad = (hi2 - lo) * 0.08; lo -= c.zero || lo < 0 ? pad : 0; hi2 += pad;
-    if (lo < 0 && !c.zero && data.every(h => c.s.every(([k]) => h[k] >= 0))) lo = 0;
-    const L = 46, R = 8, T = 6, B = 20, pw = W - L - R, ph = Hh - T - B;
-    const X = t => L + (t - tStart) / win * pw, Y = v => T + (1 - (v - lo) / (hi2 - lo)) * ph;
-    g.font = '12px Barlow, sans-serif'; g.fillStyle = ink; g.strokeStyle = grid; g.lineWidth = 1;
-    // grille et graduations
-    const step = niceStep((hi2 - lo) / 4);
-    g.textAlign = 'right'; g.textBaseline = 'middle';
-    for (let v = Math.ceil(lo / step) * step; v <= hi2; v += step) {
-      const y = Math.round(Y(v)) + 0.5;
-      g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke();
-      g.fillText(fmtTick(v, step), L - 6, y);
-    }
-    g.textAlign = 'center'; g.textBaseline = 'top';
-    const ts = niceStep(win / 6);
-    for (let t = Math.ceil(tStart / ts) * ts; t <= tEnd; t += ts) g.fillText(fmtTime(t), X(t), Hh - B + 4);
-    // séries
-    g.save(); g.beginPath(); g.rect(L, T, pw, ph); g.clip();
-    for (const [k, , col, dash] of c.s) {
-      g.strokeStyle = css(col); g.lineWidth = dash ? 1.6 : 2; g.setLineDash(dash ? [6, 4] : []);
-      g.beginPath();
-      data.forEach((h, j) => { const x = X(h.t), y = Y(h[k]); j ? g.lineTo(x, y) : g.moveTo(x, y); });
-      g.stroke();
-    }
-    g.setLineDash([]);
-    if (hoverT !== null && data[hi]) { g.strokeStyle = ink; g.lineWidth = 1; g.beginPath(); g.moveTo(X(data[hi].t), T); g.lineTo(X(data[hi].t), T + ph); g.stroke(); }
-    g.restore();
-    const cur = data[hi];
-    $('leg' + ci).innerHTML = (cur ? `<span>t = ${fmtTime(cur.t)}</span>` : '') + c.s.map(([k, lab, col, dash]) =>
-      `<span><i class="${dash ? 'dash' : ''}" style="background:var(${col});color:var(${col})"></i>${lab}${cur ? ' : <b>' + f(cur[k], Math.abs(cur[k]) >= 100 ? 1 : 3) + '</b>' : ''}</span>`).join('');
-  });
-}
-function niceStep(x) { const p = 10 ** Math.floor(Math.log10(x || 1)), n = x / p; return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * p; }
-function fmtTick(v, step) { return f(v, step >= 1 ? 0 : step >= 0.1 ? 1 : 2); }
-function fmtTime(t) { t = Math.max(0, t); const m = Math.floor(t / 60), s = Math.round(t % 60); return m ? `${m} min ${String(s).padStart(2, '0')}` : `${s} s`; }
-
-$('btnCsv').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(sim.csv()); $('csvMsg').textContent = `${sim.hist.length} lignes copiées (séparateur ;)`; }
-  catch { $('csvMsg').textContent = 'Copie refusée par le navigateur'; }
-});
-
-// ---------------------------------------------------------------- chaîne de mesure
-const CHAIN = [
-  ['phys', 'Matière sur le pont', 'Q = Fm / (g·Lw)', s => [`${f(s.Q_real, 2)} kg/m`, 'ph'], s => `Fm = ${f(s.Fm, 0)} N`],
-  ['phys', 'Efforts sur le pont', 'tare + encrassement + matière + vibrations', s => [`${f(s.Ftot / 1000, 3)} kN`, 'ph'], s => `tare réelle ${f(s.tareTrue, 1)} kg`],
-  ['phys', 'Répartition gauche / droite', 'selon l’excentrement de la bande', s => [`${f(s.F1, 0)} / ${f(s.F2, 0)} N`, 'ph'], s => `part LC1 ${f(s.shareL * 100, 1)} %`],
-  ['inst', 'Cellule LC1', 'mV = m / cap × S × Uexc', s => [`${f(s.mv1, 3)} mV`, 'me'], s => `PE ${f(s.fs, 0)} mV`],
-  ['inst', 'Cellule LC2', 'mV = m / cap × S × Uexc', s => [`${f(s.mv2, 3)} mV`, 'me'], s => `PE ${f(s.fs, 0)} mV`],
-  ['inst', 'Capteur de vitesse', 'f = V / (π·d) × imp/tr', s => [`${f(s.freq, 0)} Hz`, 'me'], s => `V réelle ${f(s.V_real, 3)} m/s`],
-  ['ctrl', 'Mise à l’échelle', 'm brut = Σ mV / PE × cap', s => [`${f(s.gross, 2)} kg`, 'me'], () => 'brut, tare incluse'],
-  ['ctrl', 'Compensation du zéro', 'm net = m brut − tare mémorisée', s => [`${f(s.gross - s.zeroCal, 2)} kg`, 'me'], s => `tare mémorisée ${f(s.zeroCal, 2)} kg${s.zeroing ? ' · zéro en cours' : ''}`],
-  ['ctrl', 'Charge brute', 'Q_raw = m net / Lw configurée', s => [`${f(s.Q_raw, 2)} kg/m`, 'me'], () => `Lw config. ${f(sim.p.ctrlLw, 2)} m · physique ${f(sim.LwPhys(), 2)} m`],
-  ['ctrl', 'Filtrage', '1er ordre, τ configurable', s => [`${f(s.Q_filtered, 2)} kg/m`, 'me'], () => `τ = ${f(sim.p.ctrlTau, 1)} s`],
-  ['ctrl', 'Étalonnage', 'Q_cal = Q_filt × span', s => [`${f(s.Q_calibrated, 2)} kg/m`, 'me'], () => `span ${f(sim.p.ctrlSpan, 3)}`],
-  ['ctrl', 'Vitesse mesurée', 'V = f / imp/tr × π·d', s => [`${f(s.V_measured, 3)} m/s`, 'me'], s => `V utilisée ${f(s.V_used, 3)} m/s`],
-  ['ctrl', 'Débit', 'D = 3,6 × Q × V', s => [`${f(s.D_calculated, 1)} t/h`, 'me'], s => `théorique ${f(s.D_theo, 1)} t/h`],
-  ['ctrl', 'Totalisateur', 'M += D / 3600 × Δt', s => [`${f(s.M_totalized, 3)} t`, 'me'], s => `théorique ${f(s.M_theo, 3)} t`],
-];
-$('chain').insertAdjacentHTML('beforebegin', `<div class="chainleg"><span style="--c:var(--phys)">Modèle physique</span><span style="--c:var(--acc)">Instruments</span><span style="--c:var(--meas)">Contrôleur (modèle fonctionnel)</span></div>`);
-$('chain').innerHTML = CHAIN.map((c, i) => `<div class="st grp-${c[0]}"><h4>${i + 1}. ${c[1]}</h4><div class="eq">${c[2]}</div><div class="val" id="cv-${i}"></div><div class="eq" id="cx-${i}"></div></div>`).join('');
-
-// ---------------------------------------------------------------- scénarios
-$('scenList').innerHTML = SCENARIOS.map((s, i) => `<div class="sc" id="sc-${i}"><b>${s.id}</b><h3>${esc(s.name)}</h3><p>${esc(s.goal)}${s.desc ? '. ' + esc(s.desc) : ''}</p>${s.events ? `<p>${s.events.map(e => `t = ${e.t} s : ${esc(e.note || Object.entries(e.inputs).map(([k, v]) => k + ' = ' + v).join(', '))}`).join('<br>')}</p>` : ''}<button class="btn sm" data-sc="${i}">Lancer</button></div>`).join('');
-document.querySelectorAll('[data-sc]').forEach(b => b.addEventListener('click', () => {
-  scenario = SCENARIOS[+b.dataset.sc];
-  sim.loadScenario(scenario);
-  document.querySelectorAll('.sc').forEach((el, i) => el.classList.toggle('on', i === +b.dataset.sc));
-  syncControls(); running = true; $('btnRun').textContent = 'Pause';
-}));
-
-// ---------------------------------------------------------------- hypothèses
+// hypothèses (section Équations / Modèle)
 const GEOM = ['convLength', 'beltWidth', 'idlerSpacing', 'bridgePos', 'feedPos', 'nWeighIdlers', 'wheelDiam'];
-function renderHyp() {
-  let g = '', rows = '';
-  const d = defaultParams();
-  for (const p of PARAM_DEFS) {
-    if (p.group !== g) { g = p.group; rows += `<tr class="g"><td colspan="5">${esc(g)}</td></tr>`; }
-    rows += `<tr><td>${esc(p.label)}</td><td><input type="number" id="hp-${p.key}" data-k="${p.key}" min="${p.min}" max="${p.max}" step="${p.step}" value="${sim.p[p.key]}" class="${sim.p[p.key] !== d[p.key] ? 'chg' : ''}" aria-label="${esc(p.label)}"></td><td>${esc(p.unit)}</td><td><span class="tag ${p.status === 'C' ? 'c' : ''}">${p.status === 'C' ? 'Confirmé' : 'Hypothèse'}</span></td><td class="note">${esc(p.note)}</td></tr>`;
+document.addEventListener('change', e => {
+  const k = e.target.dataset?.param; if (!k) return;
+  const def = PARAM_DEFS.find(p => p.key === k);
+  let v = +e.target.value; if (!Number.isFinite(v)) v = def.value;
+  v = Math.min(def.max, Math.max(def.min, v));
+  const nx = { ...P.cv1.p, [k]: v };
+  if (nx.bridgePos + nx.nWeighIdlers * nx.idlerSpacing + 3 > nx.convLength || nx.bridgePos - nx.nWeighIdlers * nx.idlerSpacing < nx.feedPos + 1) {
+    $('paramMsg').textContent = 'Géométrie incohérente : pont en aval du chargement et à au moins 3 m de la tête.'; e.target.value = P.cv1.p[k]; return;
   }
-  $('hypTable').innerHTML = `<div class="scroll"><table class="hyp"><thead><tr><th>Paramètre</th><th>Valeur</th><th>Unité</th><th>Statut</th><th class="note">Remarque</th></tr></thead><tbody>${rows}</tbody></table></div>`;
-  $('hypTable').querySelectorAll('input').forEach(inp => inp.addEventListener('change', () => {
-    const def = PARAM_DEFS.find(p => p.key === inp.dataset.k);
-    let v = +inp.value;
-    if (!Number.isFinite(v)) v = def.value;
-    v = Math.min(def.max, Math.max(def.min, v));
-    const patch = { [def.key]: v };
-    const next = { ...sim.p, ...patch };
-    if (next.bridgePos + next.nWeighIdlers * next.idlerSpacing + 3 > next.convLength || next.bridgePos - next.nWeighIdlers * next.idlerSpacing < next.feedPos + 1) {
-      $('paramMsg').textContent = 'Géométrie incohérente : le pont doit être en aval du chargement et à au moins 3 m de la tête.';
-      inp.value = sim.p[def.key]; return;
-    }
-    sim.setParams(patch);
-    $('paramMsg').textContent = `${def.label} = ${v} ${def.unit}`;
-    inp.value = v; inp.classList.toggle('chg', v !== def.value);
-    if (GEOM.includes(def.key)) scene?.build(sim.p);
-    syncControls();
-  }));
-}
-renderHyp();
-$('btnAlignLw').addEventListener('click', () => {
-  const lw = +sim.LwPhys().toFixed(3);
-  sim.setParams({ ctrlLw: lw }); renderHyp();
-  $('paramMsg').textContent = `Lw configurée = ${lw} m (n × entraxe)`;
-});
-$('btnDefaults').addEventListener('click', () => {
-  sim.p = defaultParams(); sim.reset(); startFilled(); renderHyp(); scene?.build(sim.p); syncControls();
-  $('paramMsg').textContent = 'Valeurs par défaut restaurées';
-});
-$('btnCopyParams').addEventListener('click', async () => {
-  const out = { model: 'OCP TSP3 belt weigher digital twin PoC', version: '0.1.0', date: new Date().toLocaleString('fr-FR'), status: 'hypothèses de simulation, non confirmées', params: sim.p, inputs: sim.u };
-  try { await navigator.clipboard.writeText(JSON.stringify(out, null, 2)); $('paramMsg').textContent = 'Paramètres copiés'; }
-  catch { $('paramMsg').textContent = 'Copie refusée par le navigateur'; }
+  P.cv1.setParams({ [k]: v });
+  if (k === 'convLength' || k === 'seed') startFilled();
+  e.target.value = v; e.target.classList.toggle('chg', v !== def.value);
+  $('paramMsg').textContent = `${def.label} = ${v} ${def.unit}`;
+  if (GEOM.includes(k)) { scene?.build(P.cv1.p); scene?.select(store.state.sel); }
 });
 
-// ---------------------------------------------------------------- fiche composant
-const INFO = {
-  frame: s => [], tail: s => [['V réelle', f(s.V_real, 3) + ' m/s']],
-  belt: s => [['V réelle', f(s.V_real, 3) + ' m/s'], ['Masse linéique', f(sim.p.beltMass, 0) + ' kg/m'], ['Désalignement', f(sim.u.misalign, 2) + ' m']],
-  head: s => [['Consigne', f(sim.u.vSet, 2) + ' m/s'], ['V réelle', f(s.V_real, 3) + ' m/s'], ['État', sim.u.running ? 'Marche' : 'Arrêt']],
-  idlers: s => [['Entraxe', f(sim.p.idlerSpacing, 2) + ' m']], ret: s => [],
-  bridge: s => [['Rouleaux peseurs', sim.p.nWeighIdlers], ['Lw physique', f(sim.LwPhys(), 2) + ' m'], ['Charge matière', f(s.Fm / 9.81, 1) + ' kg'], ['Q réelle', f(s.Q_real, 2) + ' kg/m'], ['Tare réelle', f(s.tareTrue, 1) + ' kg']],
-  lc1: s => [['Effort', f(s.F1, 0) + ' N'], ['Signal', f(s.mv1, 3) + ' mV'], ['Mise à l’échelle', f(s.kg1, 2) + ' kg'], ['Taux de charge', f(s.mv1 / s.fs * 100, 1) + ' %'], ['Gain', f(sim.u.cell1Gain, 1) + ' %']],
-  lc2: s => [['Effort', f(s.F2, 0) + ' N'], ['Signal', f(s.mv2, 3) + ' mV'], ['Mise à l’échelle', f(s.kg2, 2) + ' kg'], ['Taux de charge', f(s.mv2 / s.fs * 100, 1) + ' %'], ['État', sim.u.cell2Fault ? 'Hors service' : 'OK']],
-  speed: s => [['Fréquence', f(s.freq, 0) + ' Hz'], ['V mesurée', f(s.V_measured, 3) + ' m/s'], ['V réelle', f(s.V_real, 3) + ' m/s'], ['Impulsions/tour', sim.p.ppr], ['État', sim.u.speedLoss ? 'Signal perdu' : 'OK']],
-  ctrl: s => [['Débit', f(s.D_calculated, 1) + ' t/h'], ['Q étalonnée', f(s.Q_calibrated, 2) + ' kg/m'], ['V utilisée', f(s.V_used, 3) + ' m/s'], ['Totalisateur', f(s.M_totalized, 3) + ' t'], ['Alarmes', Object.keys(sim.alarms).length]],
-  feed: s => [['Profil', PROFILES[sim.u.profile]], ['Charge déposée', f(s.qFeed, 1) + ' kg/m']],
-  material: s => [['Q au pont', f(s.Q_real, 2) + ' kg/m'], ['Masse déchargée', f(s.M_delivered, 3) + ' t']],
-};
-let selected = null;
-function onSelect(cid) {
-  selected = cid;
-  $('infocard').hidden = !cid;
-  if (!cid) return;
-  $('infoName').textContent = COMPONENTS[cid].name;
-  $('infoText').textContent = COMPONENTS[cid].text;
-  updateInfo();
+// ------------------------------------------------------------------ en-tête exécutif
+const HK = [
+  ['V', 'Vitesse SE-101', 'm/s', 3, s => s.V_measured, 'V_measured', 'meas'],
+  ['Q', 'Charge Q', 'kg/m', 2, s => s.Q_calibrated, 'Q_calibrated', ''],
+  ['D', 'Débit WIQ-101', 't/h', 1, s => s.D_calculated, 'D_calculated', ''],
+  ['M', 'Totalisé', 't', 3, s => s.M_totalized, 'M_totalized', ''],
+];
+$('hkpis').innerHTML = HK.map(([id, k, u, , , , cls]) => `<div class="hk ${cls}" id="hk-${id}"><div class="k">${esc(k)}</div><div class="v"><span id="hkv-${id}">–</span><small>${u}</small></div><canvas id="hks-${id}"></canvas></div>`).join('') +
+  `<div class="hk" id="hk-C"><div class="k">État WIQ-101</div><div class="v" id="hkv-C" style="font-size:15px">–</div></div>`;
+$('siteName').textContent = `${SITE.site} · ${SITE.unit} · ${SITE.area}`;
+function spark(id, key, cls) {
+  const cv = $('hks-' + id), W = cv.clientWidth, H = cv.clientHeight; if (!W) return;
+  if (cv.width !== W * 2) { cv.width = W * 2; cv.height = H * 2; }
+  const g = cv.getContext('2d'); g.setTransform(2, 0, 0, 2, 0, 0); g.clearRect(0, 0, W, H);
+  const d = P.cv1.hist.slice(-300); if (d.length < 2) return;
+  let lo = Infinity, hi = -Infinity; for (const h of d) { lo = Math.min(lo, h[key]); hi = Math.max(hi, h[key]); }
+  if (hi - lo < Math.max(1e-6, Math.abs(hi) * 0.02)) { const m = (hi + lo) / 2, r = Math.max(0.5, Math.abs(m) * 0.02); hi = m + r; lo = m - r; }
+  g.strokeStyle = cls === 'meas' ? '#22d3ee' : '#60a5fa'; g.lineWidth = 1.3; g.beginPath();
+  d.forEach((h, i) => { const x = i / (d.length - 1) * W, y = H - 2 - (h[key] - lo) / (hi - lo) * (H - 4); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+  g.stroke();
 }
-function updateInfo() {
-  if (!selected) return;
-  $('infoVals').innerHTML = (INFO[selected]?.(sim.s) || []).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
-}
-$('infoClose').addEventListener('click', () => scene ? scene.select(null) : onSelect(null));
-
-// ---------------------------------------------------------------- mise à jour du tableau de bord
-let lastLogKey = '';
-function updateDash() {
-  const s = sim.s;
-  $('clock').textContent = 't = ' + fmtTime(s.t);
-  for (const k of KPIS) { $('kv-' + k.id).textContent = f(k.v(s), k.d); $('kr-' + k.id).innerHTML = k.r(s); }
-  const al = Object.values(sim.alarms), act = al.filter(a => a.level === 'alarm');
-  const bar = $('alarmbar');
-  bar.classList.toggle('on', act.length > 0);
-  bar.textContent = act.length ? `${act.length} alarme${act.length > 1 ? 's' : ''} : ${act.map(a => a.text).join(' · ')}` : (al.length ? al.map(a => a.text).join(' · ') : 'Aucune alarme active') + (s.zeroing ? ' · zéro en cours' : '');
-  if ($('tab-instr').classList.contains('on')) CHAIN.forEach((c, i) => { const [v, cl] = c[3](s); const el = $('cv-' + i); el.textContent = v; el.className = 'val ' + cl; $('cx-' + i).textContent = c[4](s); });
-  if ($('tab-diag').classList.contains('on')) {
-    $('alarmList').innerHTML = al.length ? al.map(a => `<div class="al ${a.level}"><b>${esc(a.code)}</b><span>${esc(a.text)}</span><span class="muted">depuis ${fmtTime(a.since)}</span></div>`).join('') : '<p class="muted">Aucune alarme active.</p>';
-    const key = sim.events.length + ':' + (sim.events[0]?.t ?? 0);
-    if (key !== lastLogKey) { lastLogKey = key; $('log').innerHTML = sim.events.map(e => `<div class="${e.level}"><span>${fmtTime(e.t)}</span><span>${esc(e.msg)}</span></div>`).join(''); }
-  }
-  if (JSON.stringify(sim.u) !== lastU) syncControls();
-  updateInfo();
+function updateHeader() {
+  const s = P.cv1.s, now = new Date();
+  $('clkTime').textContent = now.toLocaleTimeString('fr-FR');
+  $('clkDate').textContent = now.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  $('simT').textContent = 't = ' + fmtTime(P.t);
+  for (const [id, , , d, fn] of HK) $('hkv-' + id).textContent = f(fn(s), d);
+  const alarms = Object.values(P.cv1.alarms).filter(a => a.level === 'alarm');
+  $('hkv-C').textContent = s.zeroing ? 'Zéro en cours' : alarms.length ? `${alarms.length} alarme${alarms.length > 1 ? 's' : ''}` : 'OK · en mesure';
+  $('hk-C').classList.toggle('warn', alarms.length > 0);
+  const run = s.V_real > 0.05;
+  const sys = $('stSys'); sys.className = 'pill ' + (P.interlock ? 'warn' : run ? 'ok' : ''); sys.lastChild.textContent = P.interlock ? 'Verrouillage' : run ? 'Ligne en marche' : 'Ligne à l’arrêt';
+  const nb = D.list.filter(i => i.sev !== 'info').length; $('navBadge').textContent = nb || '';
 }
 
-// ---------------------------------------------------------------- boucle
-let acc = 0, tPrev = performance.now(), uiT = 0, chT = 0;
+// ------------------------------------------------------------------ boucle temps réel
+let tPrev = performance.now(), acc = 0, t10 = 0, t4 = 0, t2 = 0, t1 = 1;
 function frame(now) {
   const real = Math.min(0.1, (now - tPrev) / 1000); tPrev = now;
-  if (running) {
-    acc += real * speed;
-    let n = 0;
-    while (acc >= DT && n < 3000) { sim.step(DT); acc -= DT; n++; }
+  if (running) { acc += real * speed; let n = 0; while (acc >= DT && n < 3000) { P.step(DT); acc -= DT; n++; } }
+  scene?.update(P, real);
+  t10 += real; t4 += real; t2 += real; t1 += real;
+  if (t1 >= 1) {
+    t1 = 0;
+    D = insights(P); HL = health(D.list);
+    if (!document.activeElement?.closest?.('#pInsp')) renderInspector($('pInsp'), P, store.state.sel, D, HL);
+    renderKG();
+    if (store.state.section === 'diag' && !document.activeElement?.closest?.('#pDiag')) renderDiag($('diag'), P, D, HL, store.state.sel);
+    if (store.state.section === 'reports' && !document.activeElement?.closest?.('#pReport')) renderReport($('report'), P);
   }
-  scene?.update(sim);
-  uiT += real; chT += real;
-  if (uiT > 0.1) { uiT = 0; updateDash(); }
-  if (chT > 0.25) { chT = 0; drawCharts(); }
+  if (t10 >= 0.1) {
+    t10 = 0; updateHeader(); updateInspectorLive(P, store.state.sel); updatePID($('pid'), P, store.state.sel, warnTags()); updateChain(P);
+    if (!$('drawer').hidden && !document.activeElement?.closest?.('#drawer')) syncDrawer(P);
+  }
+  if (t4 >= 0.25) { t4 = 0; drawCharts(chartList, P.cv1.hist, P.t, win); for (const [id, , , , , key, cls] of HK) spark(id, key, cls); }
+  if (t2 >= 0.5) { t2 = 0; updateEqLive(P); }
   requestAnimationFrame(frame);
 }
-// démarrage en régime établi : bande déjà chargée selon la consigne
-function startFilled() { if (sim.u.running && sim.u.profile !== 'empty') { sim.preload(sim.u.qSet); sim.log('info', 'Bande pré-chargée à ' + sim.u.qSet + ' kg/m (régime établi)'); } }
-startFilled();
-syncControls();
-updateDash();
-requestAnimationFrame(frame);
 
-// la 3D se charge en dernier (bibliothèque externe) : le tableau de bord fonctionne sans elle
+// ------------------------------------------------------------------ démarrage
+const start = location.hash.slice(1);
+store.state.section = LAYOUT[start] ? start : 'overview';
+D = insights(P); HL = health(D.list);
+layout(store.state.section);
+requestAnimationFrame(frame);
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (LAYOUT[h] && h !== store.state.section) store.set({ section: h }); });
+window.addEventListener('load', () => renderEqs($('eqs'), P, store.state.sel, store.state.section === 'eq')); // KaTeX chargé en différé
+
 import('./scene3d.js').then(({ Scene3D }) => {
-  scene = new Scene3D($('view3d'), onSelect);
-  scene.build(sim.p);
+  scene = new Scene3D($('viewport'), tag => select(tag));
+  scene.build(P.cv1.p);
+  scene.select(store.state.sel);
   $('loading3d').remove();
-  document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => scene.view(b.dataset.view)));
-  $('chkLabels').addEventListener('change', e => scene.setLabels(e.target.checked));
-  window.__twin = { sim, scene };
+  window.__twin = { P, scene, store };
 }).catch(err => { $('loading3d').textContent = 'Vue 3D indisponible : ' + err.message; });
-window.__twin = { sim };
+window.__twin = { P, store };
