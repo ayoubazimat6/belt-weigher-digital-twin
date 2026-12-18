@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Digital Twin pesage dynamique TSP3</title>
+<meta name="claude:search" content="Proof of concept d'un jumeau numérique de bascule intégratrice sur convoyeur à bande : vue 3D interactive du convoyeur, du pont peseur, des cellules de charge, du capteur de vitesse et d'un contrôleur de pesage simulé. On règle la vitesse, la charge linéique et des perturbations, et on suit en temps réel le débit en t/h, la totalisation, les signaux des capteurs et les alarmes. Interface de type IHM industrielle avec tendances, chaîne de mesure et hypothèses modifiables.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>Digital Twin · pesage dynamique TSP3</h1>
+    <span class="sub">Bascule intégratrice sur bande · contrôleur INTECONT Tersus VEG 20650 (modèle fonctionnel)</span>
+  </div>
+  <span class="simtag" title="Toutes les valeurs affichées sont produites par le simulateur. Aucune donnée réelle, aucune commande vers le procédé.">Données simulées</span>
+  <div class="runbar">
+    <button id="btnRun" class="btn primary" aria-pressed="true">Pause</button>
+    <button id="btnReset" class="btn">Réinitialiser</button>
+    <div class="seg" role="group" aria-label="Accélération du temps">
+      <button data-speed="1" class="on">×1</button><button data-speed="5">×5</button><button data-speed="20">×20</button>
+    </div>
+    <span class="clock" id="clock">t = 0 s</span>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="view3d" id="view3d">
+    <div id="loading3d" class="loading">Chargement de la vue 3D…</div>
+    <div class="viewbar">
+      <button data-view="station" class="btn sm">Station de pesage</button>
+      <button data-view="global" class="btn sm">Vue globale</button>
+      <button data-view="side" class="btn sm">Côté</button>
+      <button data-view="top" class="btn sm">Dessus</button>
+      <label class="chk sm"><input type="checkbox" id="chkLabels" checked> Étiquettes</label>
+    </div>
+    <div class="infocard" id="infocard" hidden>
+      <button class="x" id="infoClose" aria-label="Fermer">×</button>
+      <h3 id="infoName"></h3>
+      <p id="infoText"></p>
+      <dl id="infoVals"></dl>
+    </div>
+    <div class="hint">Cliquez un composant pour sa fiche · glisser pour tourner · molette pour zoomer</div>
+  </section>
+
+  <aside class="side">
+    <div class="kpis" id="kpis"></div>
+    <div class="alarmbar" id="alarmbar">Aucune alarme active</div>
+
+    <div class="panel">
+      <h2>Commandes de simulation</h2>
+      <div class="row2">
+        <button id="btnBelt" class="btn toggle on" aria-pressed="true">Convoyeur en marche</button>
+        <select id="profile" aria-label="Profil de charge"></select>
+      </div>
+      <div class="slider"><label for="vSet">Consigne vitesse</label><input type="range" id="vSet" min="0" max="3.5" step="0.05"><output id="vSetOut"></output></div>
+      <div class="slider"><label for="qSet">Charge linéique au chargement</label><input type="range" id="qSet" min="0" max="60" step="0.5"><output id="qSetOut"></output></div>
+      <div class="row2">
+        <button id="btnZero" class="btn">Zéro (tare) automatique</button>
+        <button id="btnTot" class="btn">RAZ totalisateurs</button>
+      </div>
+    </div>
+
+    <details class="panel" id="perturb" open>
+      <summary><h2>Perturbations</h2><button id="btnClearPert" class="btn sm">Tout effacer</button></summary>
+      <div id="pertList"></div>
+    </details>
+  </aside>
+
+  <section class="tabs">
+    <div class="tabbar" role="tablist">
+      <button role="tab" data-tab="trends" class="on">Tendances</button>
+      <button role="tab" data-tab="instr">Chaîne de mesure</button>
+      <button role="tab" data-tab="diag">Diagnostics</button>
+      <button role="tab" data-tab="scen">Scénarios</button>
+      <button role="tab" data-tab="hyp">Hypothèses</button>
+    </div>
+
+    <div class="tab on" id="tab-trends">
+      <div class="trendbar">
+        <div class="seg" role="group" aria-label="Fenêtre de temps">
+          <button data-win="60" class="on">1 min</button><button data-win="300">5 min</button><button data-win="900">15 min</button>
+        </div>
+        <button id="btnCsv" class="btn sm">Copier les données (CSV)</button>
+        <span class="muted" id="csvMsg"></span>
+      </div>
+      <div class="charts" id="charts"></div>
+    </div>
+
+    <div class="tab" id="tab-instr">
+      <p class="lead">Cheminement de la mesure, de la matière jusqu’au totalisateur. Les valeurs physiques (gris) sont celles du modèle ; les valeurs mesurées et calculées (bleu) sont ce que « voit » le contrôleur.</p>
+      <div class="chain" id="chain"></div>
+      <p class="muted small">Modèle fonctionnel externe : il reproduit les fonctions documentées (mise à l’échelle, zéro, étalonnage, filtrage, débit, totalisation, alarmes), pas les algorithmes internes du firmware Schenck, qui ne sont pas connus.</p>
+    </div>
+
+    <div class="tab" id="tab-diag">
+      <div class="diaggrid">
+        <div><h3>Alarmes actives</h3><div id="alarmList"></div>
+          <p class="muted small">Seuils indicatifs fixés pour la simulation, sans valeur constructeur ni exigence métrologique confirmée.</p></div>
+        <div><h3>Journal des évènements</h3><div class="log" id="log"></div></div>
+      </div>
+    </div>
+
+    <div class="tab" id="tab-scen">
+      <p class="lead">Scénarios SIM-01 à SIM-12 du cahier des charges. Chaque lancement réinitialise la simulation avec la graine courante : le rejeu est reproductible.</p>
+      <div class="scen" id="scenList"></div>
+    </div>
+
+    <div class="tab" id="tab-hyp">
+      <div class="trendbar">
+        <button id="btnAlignLw" class="btn sm">Aligner Lw contrôleur sur la géométrie</button>
+        <button id="btnDefaults" class="btn sm">Valeurs par défaut</button>
+        <button id="btnCopyParams" class="btn sm">Copier les paramètres (JSON)</button>
+        <span class="muted" id="paramMsg"></span>
+      </div>
+      <p class="lead">Aucune caractéristique de l’installation TSP3 n’est encore confirmée : toutes les valeurs ci-dessous sont des hypothèses de simulation, à remplacer après relevé terrain et lecture des documentations constructeur.</p>
+      <div id="hypTable"></div>
+    </div>
+  </section>
+</main>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
