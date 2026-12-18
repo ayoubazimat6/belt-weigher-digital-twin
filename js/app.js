@@ -424,5 +424,13 @@ import('./scene3d.js').then(({ Scene3D }) => {
   scene.setTagMode(tagMode);
   $('loading3d').remove();
   window.__twin = { P, scene, store, demo };
-}).catch(err => { $('loading3d').textContent = '3D view unavailable: ' + err.message; });
+}).catch(err => {
+  // Tell the viewer which of the two usual causes applies: WebGL switched off, or the 3D library blocked.
+  let gl = false;
+  try { const c = document.createElement('canvas'); gl = !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { /* no WebGL */ }
+  $('loading3d').textContent = gl
+    ? '3D view could not load: the 3D library (three.js from cdn.jsdelivr.net) was blocked or unreachable. Allow that site in your ad blocker or Brave Shields, then reload.'
+    : '3D view needs WebGL, which is off in this browser. Turn on "Use graphics acceleration when available" in the browser settings, restart the browser and reload.';
+  console.error('3D view unavailable:', err);
+});
 window.__twin = { P, store, demo };

@@ -79,5 +79,14 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js" defer></script>
 <script type="module" src="js/app.js"></script>
+<script>
+// Opened by double-clicking index.html: browsers do not run ES modules from file://, so explain how to serve it.
+if (location.protocol === 'file:') {
+  const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;inset:auto 16px 16px 16px;z-index:9999;padding:14px 18px;border-radius:10px;background:#3a2a06;color:#ffe2a8;border:1px solid #f5a524;font:15px/1.5 system-ui,sans-serif';
+  d.textContent = 'This page was opened as a local file, and browsers block its scripts that way. In this folder run "npx serve" (or "python -m http.server 8000"), then open the http://localhost address it prints.';
+  document.body.appendChild(d);
+}
+</script>
 </body>
 </html>
