@@ -77,7 +77,7 @@ export const insightHTML = i => `<div class="ins ${i.sev}"><h4><span>${esc(i.tit
 
 export function renderDiag(el, P, D, H, sel) {
   const { list, I } = D;
-  const notes = (() => { try { return JSON.parse(localStorage.getItem('tsp3notes') || '{}'); } catch { return {}; } })();
+  const notes = (() => { try { return JSON.parse(localStorage.getItem('twin.notes') || '{}'); } catch { return {}; } })();
   const nList = Object.entries(notes).filter(([, v]) => v.trim());
   el.innerHTML = `<div class="diag"><div>
     <h3>Diagnostic en cours (${list.length})</h3>

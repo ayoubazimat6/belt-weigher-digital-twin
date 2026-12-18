@@ -6,7 +6,8 @@ import { ASSET, SITE } from './data/assets.js';
 import { store, select } from './store.js';
 import { $, f, esc, fmtTime } from './ui/util.js';
 import { renderInspector, updateInspectorLive, setInspectorTab } from './ui/inspector.js';
-import { egoSVG, fullSVG, KG_LEGEND } from './ui/kg.js';
+import { fullSVG, KG_LEGEND } from './ui/kg.js';
+import { ForceGraph } from './ui/graphviz.js';
 import { PID_SVG, PID_LEGEND, updatePID } from './ui/pid.js';
 import { CHARTS, buildCharts, drawCharts } from './ui/trends.js';
 import { renderEqs, updateEqLive, openEq, renderChain, updateChain, renderReport, buildDrawer, syncDrawer, PERT } from './ui/panels.js';
@@ -14,7 +15,11 @@ import { insights, health, renderDiag } from './ui/diagnostics.js';
 
 // ------------------------------------------------------------------ simulation
 const P = new Plant();
-let running = true, speed = 1, win = 120, scene = null, kgFocus = 'WIQ-101', kgFull = false;
+let running = true, speed = 1, win = 120, scene = null, kgFocus = 'WIQ-101';
+// Préférences d'affichage mémorisées : vue du graphe ('graph' | 'ego' | 'layers'), étiquettes 3D ('off' | 'key' | 'all')
+const pref = (k, d) => { try { return localStorage.getItem('twin.' + k) || d; } catch { return d; } };
+const savePref = (k, v) => { try { localStorage.setItem('twin.' + k, v); } catch { } };
+let kgView = pref('kgView', null), tagMode = pref('tags', 'key'), fg = null, fgKey = '';
 let D = { list: [], I: {} }, HL = {};
 function startFilled() {
   const u = P.cv1.u;
@@ -46,7 +51,7 @@ const LAYOUT = {
   overview: [C3, '"stage stage insp" "stage stage kg" "pid pid eq" "trends trends eq"', 'calc(33vh - 10px) calc(33vh - 10px) 420px 290px'],
   twin: ['minmax(0,1fr) 390px', '"stage insp" "stage kg"', 'calc(50vh - 46px) calc(50vh - 46px)'],
   pid: [C3, '"pid pid insp" "stage kg insp"', 'calc(54vh - 40px) calc(38vh - 30px)'],
-  kg: [C3, '"kg kg insp" "stage pid insp"', 'calc(56vh - 40px) calc(36vh - 30px)'],
+  kg: [C3, '"kg kg insp" "stage pid insp"', 'calc(62vh - 40px) calc(32vh - 30px)'],
   instr: [C3, '"instr instr insp" "stage kg insp"', 'auto calc(40vh - 30px)'],
   trends: [C3, '"trends trends insp" "stage kg insp"', 'calc(60vh - 40px) calc(32vh - 30px)'],
   diag: [C3, '"diag diag insp" "stage kg insp"', 'calc(60vh - 40px) calc(32vh - 30px)'],
@@ -62,14 +67,13 @@ function layout(section) {
     $(id).hidden = !on; $(id).style.gridArea = on ? area : '';
   }
   document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === section));
-  kgFull = section === 'kg';
   renderAll();
   scene?.resize();
 }
 
 // ------------------------------------------------------------------ squelettes des panneaux
-$('pKG').innerHTML = `<div class="ph"><h2>Graphe de connaissances <span class="muted" id="kgSub"></span></h2><div class="tools"><div class="seg sm"><button data-kg="ego" class="on">Voisinage</button><button data-kg="full">Complet</button></div></div></div><div class="kg" id="kg"></div>${KG_LEGEND}`;
-$('pPID').innerHTML = `<div class="ph"><h2>P&amp;ID <span class="muted">· U-100 ligne de transfert</span></h2><div class="tools"><span class="muted small">Cliquez un symbole pour le localiser en 3D</span></div></div><div class="pid" id="pid">${PID_SVG}</div>${PID_LEGEND}`;
+$('pKG').innerHTML = `<div class="ph"><h2>Graphe<span class="h2l"> de connaissances</span> <span class="muted" id="kgSub"></span></h2><div class="tools"><div class="seg sm" role="group" aria-label="Visualisation du graphe"><button data-kg="graph" title="Graphe complet, disposition par forces">Graphe</button><button data-kg="ego" title="Voisinage direct de la sélection">Voisinage</button><button data-kg="layers" title="Colonnes par famille de nœuds">Couches</button></div></div></div><div class="kg" id="kg"></div><div id="kgLeg">${KG_LEGEND}</div>`;
+$('pPID').innerHTML = `<div class="ph"><h2>P&amp;ID <span class="muted">· U-100 ligne de convoyage</span></h2><div class="tools"><span class="muted small">Cliquez un symbole pour le localiser en 3D</span></div></div><div class="pid" id="pid">${PID_SVG}</div>${PID_LEGEND}`;
 $('pTrends').innerHTML = `<div class="ph"><h2>Tendances <span class="muted" id="trSub"></span></h2><div class="tools"><div class="seg sm"><button data-win="60">1 min</button><button data-win="120" class="on">2 min</button><button data-win="300">5 min</button><button data-win="900">15 min</button></div></div></div><div class="pb" id="trends"></div>`;
 $('pEq').innerHTML = `<div class="ph"><h2>Modèle mathématique <span class="muted" id="eqSub"></span></h2><div class="tools"><button class="chipbtn" data-nav="eq">Tout voir</button></div></div><div class="pb" id="eqs"></div>`;
 $('pInstr').innerHTML = `<div class="ph"><h2>Instrumentation <span class="muted">· chaîne de mesure CV-101</span></h2></div><div class="pb" id="chain"></div>`;
@@ -87,11 +91,30 @@ function renderTrends() {
   buildCharts($('trends'), chartList, sel, () => drawCharts(chartList, P.cv1.hist, P.t, win));
   drawCharts(chartList, P.cv1.hist, P.t, win);
 }
+// Vue par défaut tant que l'utilisateur n'a rien choisi : graphe complet dans la section dédiée, voisinage ailleurs.
+const curKgView = () => kgView || (store.state.section === 'kg' ? 'graph' : 'ego');
+const kgActive = () => new Set([...Object.keys(P.cv1.alarms).map(k => 'a:' + k), ...P.activeFaults().map(k => 'f:' + k), ...(P.interlock ? ['a:INTERLOCK'] : [])]);
 function renderKG() {
-  const active = new Set([...Object.keys(P.cv1.alarms).map(k => 'a:' + k), ...P.activeFaults().map(k => 'f:' + k), ...(P.interlock ? ['a:INTERLOCK'] : [])]);
-  $('kg').innerHTML = kgFull ? fullSVG(kgFocus, active) : egoSVG(kgFocus, active);
-  $('kgSub').textContent = kgFull ? '· 6 familles de nœuds' : `· voisinage de ${kgFocus.replace(/^[a-z]:/, '')}`;
-  document.querySelectorAll('[data-kg]').forEach(b => b.classList.toggle('on', (b.dataset.kg === 'full') === kgFull));
+  const v = curKgView(), active = kgActive(), short = kgFocus.replace(/^[a-z]:/, '');
+  document.querySelectorAll('[data-kg]').forEach(b => b.classList.toggle('on', b.dataset.kg === v));
+  $('kgLeg').hidden = v !== 'layers';
+  if (v === 'layers') {
+    fg = null; fgKey = '';
+    $('kg').innerHTML = fullSVG(kgFocus, active);
+    $('kgSub').textContent = '· 6 familles de nœuds';
+    return;
+  }
+  $('kgSub').textContent = v === 'graph' ? '· vue complète' : `· voisinage de ${short}`;
+  if (!fg) {
+    $('kg').innerHTML = '';
+    fg = new ForceGraph($('kg'), {
+      onPick: id => { if (ASSET[id]) select(id); else { kgFocus = id; renderKG(); } },
+    });
+  }
+  const key = v + '|' + (v === 'ego' ? kgFocus : '');
+  if (key !== fgKey) { fgKey = key; fg.setData({ mode: v, focus: kgFocus, depth: 1 }); }
+  else if (fg.focus !== kgFocus) fg.setFocus(kgFocus);
+  fg.setActive(active);
 }
 function renderAll() {
   const { sel, section } = store.state;
@@ -126,7 +149,7 @@ document.addEventListener('click', e => {
     navigator.clipboard.writeText(txt).then(() => { $('repMsg').textContent = 'Copié dans le presse-papiers.'; }, () => { $('repMsg').textContent = 'Copie refusée par le navigateur.'; });
     return;
   }
-  const t = e.target.closest('[data-pick],[data-nav],[data-eq],[data-itab],[data-node],[data-kg],[data-win],[data-speed],[data-view],[data-close],g[data-tag]');
+  const t = e.target.closest('[data-pick],[data-nav],[data-eq],[data-itab],[data-node],[data-kg],[data-tags],[data-win],[data-speed],[data-view],[data-close],g[data-tag]');
   if (!t) return;
   const d = t.dataset;
   if (d.pick) select(d.pick);
@@ -134,7 +157,8 @@ document.addEventListener('click', e => {
   else if (d.eq) openEq(d.eq, P);
   else if (d.itab) { setInspectorTab(d.itab); renderInspector($('pInsp'), P, store.state.sel, D, HL); }
   else if (d.node) { if (ASSET[d.node]) select(d.node); else { kgFocus = d.node; renderKG(); } }
-  else if (d.kg) { kgFull = d.kg === 'full'; renderKG(); }
+  else if (d.kg) { kgView = d.kg; savePref('kgView', kgView); renderKG(); }
+  else if (d.tags) setTagMode(d.tags);
   else if (d.win) { win = +d.win; document.querySelectorAll('[data-win]').forEach(b => b.classList.toggle('on', b === t)); drawCharts(chartList, P.cv1.hist, P.t, win); }
   else if (d.speed) { speed = +d.speed; document.querySelectorAll('[data-speed]').forEach(b => b.classList.toggle('on', b === t)); }
   else if (d.view) { scene?.view(d.view); document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b === t)); }
@@ -144,7 +168,7 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('eqModal').hidden = true; $('drawer').hidden = true; } });
 document.addEventListener('input', e => {
   if (e.target.id === 'noteTxt') {
-    try { const n = JSON.parse(localStorage.getItem('tsp3notes') || '{}'); n[e.target.dataset.tag] = e.target.value; localStorage.setItem('tsp3notes', JSON.stringify(n)); } catch { }
+    try { const n = JSON.parse(localStorage.getItem('twin.notes') || '{}'); n[e.target.dataset.tag] = e.target.value; localStorage.setItem('twin.notes', JSON.stringify(n)); } catch { }
   }
 });
 $('btnRun').addEventListener('click', () => {
@@ -152,7 +176,12 @@ $('btnRun').addEventListener('click', () => {
   $('runIcon').setAttribute('d', running ? 'M7 5h3v14H7zM14 5h3v14h-3z' : 'M7 4l13 8-13 8z');
   $('btnRun').setAttribute('aria-label', running ? 'Pause' : 'Reprendre');
 });
-$('btnLabels').addEventListener('click', e => { const b = e.currentTarget, on = !b.classList.contains('on'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); scene?.setLabels(on); });
+function setTagMode(m) {
+  tagMode = m; savePref('tags', m);
+  document.querySelectorAll('[data-tags]').forEach(b => b.classList.toggle('on', b.dataset.tags === m));
+  scene?.setTagMode(m);
+}
+setTagMode(tagMode);
 const toggleDrawer = () => { $('drawer').hidden = !$('drawer').hidden; syncDrawer(P); };
 $('btnSim').addEventListener('click', toggleDrawer);
 $('btnSim2').addEventListener('click', toggleDrawer);
@@ -270,6 +299,7 @@ import('./scene3d.js').then(({ Scene3D }) => {
   scene = new Scene3D($('viewport'), tag => select(tag));
   scene.build(P.cv1.p);
   scene.select(store.state.sel);
+  scene.setTagMode(tagMode);
   $('loading3d').remove();
   window.__twin = { P, scene, store };
 }).catch(err => { $('loading3d').textContent = 'Vue 3D indisponible : ' + err.message; });

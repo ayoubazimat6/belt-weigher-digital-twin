@@ -1,4 +1,4 @@
-// Paramètres du Digital Twin OCP OFAS TSP3 (PoC).
+// Paramètres du Digital Twin de pesage sur bande (PoC).
 // status : 'H' = hypothèse de simulation (valeur non confirmée sur site)
 //          'C' = valeur confirmée (aucune pour l'instant : à renseigner après relevé terrain)
 // Toutes les valeurs sont modifiables depuis l'onglet « Hypothèses » de l'application.
@@ -26,15 +26,15 @@ export const PARAM_DEFS = [
   // --- Capteur de vitesse --------------------------------------------------
   { key: 'wheelDiam', group: 'Capteur de vitesse', label: 'Diamètre de la roue de mesure', unit: 'm', value: 0.15, min: 0.05, max: 0.5, step: 0.01, status: 'H', note: 'Type réel inconnu : roue + générateur d’impulsions supposé.' },
   { key: 'ppr', group: 'Capteur de vitesse', label: 'Impulsions par tour', unit: 'imp/tr', value: 200, min: 10, max: 2000, step: 10, status: 'H', note: 'Résolution à relever.' },
-  { key: 'gateTime', group: 'Capteur de vitesse', label: 'Fenêtre de comptage', unit: 's', value: 0.2, min: 0.05, max: 1, step: 0.05, status: 'H', note: 'Choix du modèle, pas un paramètre Tersus documenté.' },
+  { key: 'gateTime', group: 'Capteur de vitesse', label: 'Fenêtre de comptage', unit: 's', value: 0.2, min: 0.05, max: 1, step: 0.05, status: 'H', note: 'Choix du modèle, pas un paramètre constructeur documenté.' },
 
   // --- Contrôleur (modèle fonctionnel externe) -----------------------------
   { key: 'ctrlLw', group: 'Contrôleur (modèle)', label: 'Longueur effective de pesage configurée', unit: 'm', value: 2.4, min: 0.5, max: 6, step: 0.05, status: 'H', note: 'Doit correspondre à la géométrie réelle (ici n × entraxe). Un écart crée une erreur de débit.' },
-  { key: 'ctrlTau', group: 'Contrôleur (modèle)', label: 'Constante du filtre de charge', unit: 's', value: 1.5, min: 0, max: 10, step: 0.1, status: 'H', note: 'Filtre passe-bas du 1er ordre. Algorithme Tersus réel non reproduit.' },
+  { key: 'ctrlTau', group: 'Contrôleur (modèle)', label: 'Constante du filtre de charge', unit: 's', value: 1.5, min: 0, max: 10, step: 0.1, status: 'H', note: 'Filtre passe-bas du 1er ordre. Algorithme du contrôleur réel non reproduit.' },
   { key: 'ctrlSpan', group: 'Contrôleur (modèle)', label: 'Facteur d’étalonnage (span)', unit: '', value: 1.0, min: 0.8, max: 1.2, step: 0.001, status: 'H', note: 'Correction issue d’un étalonnage.' },
   { key: 'ctrlCutoff', group: 'Contrôleur (modèle)', label: 'Seuil de suppression faible charge', unit: 'kg/m', value: 0.5, min: 0, max: 5, step: 0.1, status: 'H', note: 'En dessous, le débit est forcé à 0.' },
   { key: 'ctrlDmax', group: 'Contrôleur (modèle)', label: 'Seuil d’alarme débit haut', unit: 't/h', value: 300, min: 50, max: 2000, step: 10, status: 'H', note: 'Seuil indicatif, aucune valeur constructeur.' },
-  { key: 'ctrlFallback', group: 'Contrôleur (modèle)', label: 'Vitesse de secours si perte capteur (0/1)', unit: '', value: 0, min: 0, max: 1, step: 1, status: 'H', note: 'Comportement réel du Tersus à vérifier dans le manuel.' },
+  { key: 'ctrlFallback', group: 'Contrôleur (modèle)', label: 'Vitesse de secours si perte capteur (0/1)', unit: '', value: 0, min: 0, max: 1, step: 1, status: 'H', note: 'Comportement du contrôleur réel à vérifier dans son manuel.' },
   { key: 'vNom', group: 'Contrôleur (modèle)', label: 'Vitesse nominale (secours)', unit: 'm/s', value: 2.0, min: 0.5, max: 5, step: 0.1, status: 'H', note: 'Utilisée seulement si la vitesse de secours est activée.' },
 
   // --- Matière --------------------------------------------------------------

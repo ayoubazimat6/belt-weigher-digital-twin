@@ -1,4 +1,4 @@
-// P&ID simplifié et interactif (symboles inspirés ISA 5.1). Schéma d'exemple, non issu des plans TSP3.
+// P&ID simplifié et interactif (symboles inspirés ISA 5.1). Schéma d'exemple, non issu de plans réels.
 // Chaque symbole porte data-tag : clic → sélection partagée avec la 3D et le graphe.
 import { f } from './util.js';
 
@@ -6,7 +6,7 @@ const bub = (tag, x, y, l1, l2, panel = false) => `<g data-tag="${tag}"><circle 
 
 export const PID_SVG = `<svg viewBox="0 0 1000 440" preserveAspectRatio="xMidYMid meet">
 <defs><marker id="pa" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#9fb3cf"/></marker></defs>
-<text class="lbl" x="20" y="24" style="text-anchor:start">U-100 · Ligne de transfert (exemple)</text>
+<text class="lbl" x="20" y="24" style="text-anchor:start">U-100 · Ligne de convoyage (exemple)</text>
 <!-- HO-101 -->
 <g data-tag="HO-101"><path class="sym" d="M105,60H175L152,112H128Z"/><text x="140" y="80">HO-101</text></g>
 <path class="ln" d="M140,112V158" marker-end="url(#pa)"/>
@@ -64,7 +64,7 @@ export const PID_LEGEND = `<div class="pidleg">
 <span><svg viewBox="0 0 26 8"><path d="M0,4H26" stroke="#7b8fb0" stroke-dasharray="6 3" stroke-width="1.5"/></svg>Signal instrument</span>
 <span><svg viewBox="0 0 26 8"><path d="M0,4H26" stroke="#7b8fb0" stroke-dasharray="1.5 3" stroke-width="1.5"/></svg>Électrique</span>
 <span><svg viewBox="0 0 26 8"><path d="M0,4H26" stroke="#22d3ee" stroke-dasharray="6 10" stroke-width="2"/></svg>Flux matière</span>
-<span>Schéma d’exemple, non issu des plans TSP3</span></div>`;
+<span>Schéma d’exemple, non issu de plans réels</span></div>`;
 
 export function updatePID(root, P, sel, warnTags) {
   const s = P.cv1.s, set = (id, t) => { const e = root.querySelector('#' + id); if (e) e.textContent = t; };

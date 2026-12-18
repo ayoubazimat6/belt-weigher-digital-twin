@@ -1,10 +1,13 @@
 // Jumeau 3D paramétrique : CV-101 (pesé) → CH-102 → CV-102, armoires PNL-101 et MCC-100.
 // Géométrie générée par code à partir des paramètres (hypothèses) ; à remplacer par des
-// modèles GLB issus de Blender une fois les plans TSP3 disponibles.
+// modèles GLB issus de Blender une fois les plans du site disponibles.
 // Chaque objet porte son tag (userData.tag) : la sélection est partagée avec le P&ID et le graphe.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+// Tags montrés en mode « Essentielles » (les autres apparaissent s'ils sont sélectionnés ou en défaut).
+const KEY_TAGS = new Set(['CV-101', 'BS-101', 'WE-101A', 'WE-101B', 'SE-101', 'WIQ-101', 'CV-102']);
 
 const TROUGH = 25 * Math.PI / 180;
 const MAT_SEG = 300, MAT_PTS = 11;
@@ -25,6 +28,7 @@ export class Scene3D {
     this.labels = new CSS2DRenderer();
     this.labels.setSize(w, h);
     Object.assign(this.labels.domElement.style, { position: 'absolute', inset: '0', pointerEvents: 'none' });
+    this.labels.domElement.className = 'lbl3d'; this.labels.domElement.dataset.mode = 'key';
     container.prepend(this.labels.domElement);
     container.prepend(r.domElement);
 
@@ -82,7 +86,6 @@ export class Scene3D {
     this.ring.rotation.x = -Math.PI / 2; this.ring.visible = false; sc.add(this.ring);
     this.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1, 8), new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.6 }));
     this.beam.visible = false; sc.add(this.beam);
-    this.showLabels = true;
     this.selected = null;
     this.clock = 0;
   }
@@ -102,7 +105,7 @@ export class Scene3D {
   }
   chip(tag, parent, x, y, z, cls = '') {
     const d = document.createElement('div');
-    d.className = 'tag3d k-' + cls;
+    d.className = 'tag3d k-' + cls + (KEY_TAGS.has(tag) ? ' key' : '');
     d.innerHTML = '<b></b><span></span>';
     d.firstChild.textContent = tag;
     const o = new CSS2DObject(d); o.position.set(x, y, z); parent.add(o);
@@ -275,7 +278,6 @@ export class Scene3D {
     for (const [t, d] of Object.entries(this.chips)) {
       d.style.pointerEvents = 'auto';
       d.addEventListener('click', () => this.onPick?.(t));
-      d.style.display = this.showLabels ? '' : 'none';
     }
     if (!this.camSet) { this.view('overview'); this.camSet = true; }
     if (this.selected) this.select(this.selected);
@@ -325,7 +327,9 @@ export class Scene3D {
     this.beam.position.set(c.x, b.min.y / 2, c.z); this.beam.scale.set(1, Math.max(0.01, b.min.y), 1); this.beam.visible = b.min.y > 0.2;
   }
 
-  setLabels(on) { this.showLabels = on; for (const d of Object.values(this.chips || {})) d.style.display = on ? '' : 'none'; }
+  // Affichage des étiquettes 3D : 'off' (aucune), 'key' (tags essentiels, valeur du tag sélectionné seulement),
+  // 'all' (tous les tags avec leur valeur). Géré en CSS : CSS2DRenderer réécrit style.display à chaque image.
+  setTagMode(mode) { this.tagMode = mode; this.labels.domElement.dataset.mode = mode; }
 
   resize() {
     const w = this.container.clientWidth, h = this.container.clientHeight;

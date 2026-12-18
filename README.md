@@ -1,4 +1,4 @@
-# OCP OFAS TSP3 – Digital Twin du pesage dynamique (PoC v0.2)
+# Belt Weigher Digital Twin – pesage dynamique sur bande (PoC v0.3)
 
 Application Web exécutable sans serveur : convoyeur 3D (Three.js), moteur de simulation,
 modèle des instruments et modèle fonctionnel du contrôleur, tableau de bord temps réel.
@@ -20,8 +20,8 @@ Conception de l'interface v0.2 (concept, disposition, architecture, design syste
 | `js/plant.js` | Installation : CV-101 → goulotte CH-102 → CV-102, verrouillage séquentiel |
 | `js/data/` | Registre des tags (inspiré CFIHOS), graphe de connaissances, équations |
 | `js/store.js` | Sélection partagée entre toutes les vues |
-| `js/scene3d.js` | Scène 3D paramétrique à deux convoyeurs, tags flottants, sélection |
-| `js/ui/` | Inspecteur, graphe, P&ID, tendances, équations, diagnostic, rapports, commandes |
+| `js/scene3d.js` | Scène 3D paramétrique à deux convoyeurs, tags flottants (Aucune / Essentielles / Détaillées), sélection |
+| `js/ui/` | Inspecteur, graphe de type Neo4j (`graphviz.js`) et vue en couches (`kg.js`), P&ID, tendances, équations, diagnostic, rapports, commandes |
 | `js/app.js` | Mise en page par section, en-tête exécutif, boucle temps réel |
 | `test/sim.test.mjs` | 14 tests : débit, totalisation, retard de transport, zéro, perte vitesse, rejeu, désalignement, arrêt, conservation, transfert CV-102, verrouillage |
 

@@ -3,8 +3,8 @@
 //   1. Modèle physique  : entraînement, matière sur la bande q(x,t), efforts sur le pont peseur.
 //   2. Modèle instrument : 2 cellules de charge (mV) + capteur de vitesse à impulsions.
 //   3. Modèle contrôleur : modèle FONCTIONNEL externe inspiré des fonctions documentées
-//      d'un INTECONT Tersus (zéro, étalonnage, filtrage, débit, totalisation, alarmes).
-//      Ce n'est PAS une copie du firmware Schenck : les algorithmes internes réels sont inconnus.
+//      d'un contrôleur de pesage industriel (zéro, étalonnage, filtrage, débit, totalisation, alarmes).
+//      Ce n'est PAS une copie du firmware constructeur : les algorithmes internes réels sont inconnus.
 // Unités : m, s, kg, N, kg/m, m/s, t/h, t. Aucune commande vers le procédé réel.
 
 import { defaultParams, defaultInputs } from './params.js';
@@ -371,7 +371,7 @@ export class Simulator {
   csv() {
     const cols = ['t', 'Q_real', 'Q_raw', 'Q_calibrated', 'V_real', 'V_measured', 'D_theo', 'D_calculated', 'M_totalized', 'M_theo', 'errDrel', 'errM', 'errMrel', 'mv1', 'mv2'];
     const units = ['s', 'kg/m', 'kg/m', 'kg/m', 'm/s', 'm/s', 't/h', 't/h', 't', 't', '%', 't', '%', 'mV', 'mV'];
-    const head = '# DONNEES SIMULEES - OCP TSP3 Digital Twin PoC - graine ' + this.p.seed + '\n' +
+    const head = '# DONNEES SIMULEES - Belt Weigher Digital Twin PoC - graine ' + this.p.seed + '\n' +
       cols.map((c, i) => `${c} [${units[i]}]`).join(';');
     return head + '\n' + this.hist.map(h => cols.map(c => typeof h[c] === 'number' ? +h[c].toFixed(4) : h[c]).join(';')).join('\n');
   }

@@ -1,6 +1,6 @@
-# Digital Twin pesage dynamique TSP3 : conception de l'interface v0.2
+# Belt Weigher Digital Twin : conception de l'interface v0.3
 
-> Toutes les valeurs de l'application sont **simulées**. Tags, classes et métadonnées sont des **exemples structurés** (inspiration CFIHOS / ISA 5.1). Ce ne sont ni le dictionnaire officiel CFIHOS ni le registre d'équipements TSP3. Les champs incertains portent le badge `EX`.
+> Toutes les valeurs de l'application sont **simulées**. Tags, classes et métadonnées sont des **exemples structurés** (inspiration CFIHOS / ISA 5.1). Ce ne sont ni le dictionnaire officiel CFIHOS ni un registre d'équipements réel. Les champs incertains portent le badge `EX`.
 
 ## 1. Concept UI/UX
 
@@ -12,7 +12,7 @@ La sélection est la colonne vertébrale de l'application. Elle se fait depuis n
 |---|---|
 | 3D | Halo cyan, anneau pulsé au sol, cadrage caméra, tag flottant mis en évidence |
 | P&ID | Symbole surligné (contour cyan lumineux) |
-| Graphe | Voisinage de l'actif centré (vue « ego ») ou mis en relief (vue complète) |
+| Graphe | Nœud sélectionné cerclé et centré (vue « Voisinage ») ou mis en relief dans le graphe complet |
 | Inspecteur | Fiche structurée, valeur live, relations, diagnostic, équations, note |
 | Tendances | Courbes liées au tag (vue d'ensemble) ; cadre cyan sur les courbes liées (vue complète) |
 | Équations | Équations liées au tag, avec les valeurs courantes substituées |
@@ -38,7 +38,7 @@ La sélection est la colonne vertébrale de l'application. Elle se fait depuis n
 ├────┬────────────────────────────────────────────────────────┬───────────────────────┤
 │ N  │                                                        │ INSPECTOR (fiche tag)  │
 │ A  │                STAGE : jumeau 3D                       ├───────────────────────┤
-│ V  │     tags flottants + valeurs, vues, tiroir commandes   │ KG (voisinage/complet) │
+│ V  │     tags flottants + valeurs, vues, tiroir commandes   │ KG (graphe/voisinage/couches) │
 │    ├────────────────────────────────────────┬───────────────┴───────────────────────┤
 │    │ PID (P&ID interactif)                  │ EQ (modèle mathématique, lié au tag)   │
 │    ├────────────────────────────────────────┤                                       │
@@ -79,7 +79,7 @@ src/
 │   ├── twin3d/     TwinCanvas (R3F), Conveyor, WeighBridge, LoadCell, SpeedSensor,
 │   │               Cabinet, MaterialRibbon, TagLabel, SelectionHalo, CameraRig
 │   ├── inspector/  AssetInspector, MetaTable, HealthRing, RelationList, AssetTree, MaintenanceNote
-│   ├── kg/         KnowledgeGraph (React Flow / Cytoscape), EgoLayout, LayeredLayout
+│   ├── kg/         KnowledgeGraph (force-directed : Neovis / Cytoscape / Sigma), EgoView, LayeredLayout
 │   ├── pid/        PidCanvas (SVG), PidSymbol, InstrumentBubble, SignalLine
 │   ├── trends/     TrendPanel, TrendChart, AlarmTimeline
 │   ├── model/      EquationCard, EquationFocus (KaTeX), ParameterTable
@@ -101,7 +101,7 @@ Le PoC applique la même découpe en modules ES natifs, avec un store pub/sub mi
 | `js/data/assets.js`, `graph.js`, `equations.js` | `data/*` puis API |
 | `js/sim.js`, `js/plant.js` | backend FastAPI (`simulation/*.py`) + WebSocket |
 | `js/scene3d.js` | `features/twin3d/*` (R3F + GLB Blender) |
-| `js/ui/inspector.js`, `kg.js`, `pid.js`, `trends.js`, `panels.js`, `diagnostics.js` | `features/*` |
+| `js/ui/inspector.js`, `graphviz.js`, `kg.js`, `pid.js`, `trends.js`, `panels.js`, `diagnostics.js` | `features/*` |
 | `js/app.js` | `app/App.tsx` |
 
 ## 4. Composants réutilisables
@@ -115,7 +115,7 @@ Le PoC applique la même découpe en modules ES natifs, avec un store pub/sub mi
 | `StatusPill` | état système avec voyant | `state`, `label` |
 | `HealthRing` | score de santé circulaire | `value` |
 | `MetaTable` | fiche structurée | `asset`, `fields` |
-| `TagLabel3D` | étiquette flottante tag + valeur | `tag`, `value`, `kind`, `warn`, `selected` |
+| `TagLabel3D` | étiquette flottante tag (+ valeur selon le mode) | `tag`, `value`, `kind`, `warn`, `selected`, `mode` |
 | `SelectionHalo` | anneau + faisceau sous l'objet | `target` |
 | `InstrumentBubble` | bulle ISA (WE, SE, WIQ…) | `tag`, `letters`, `panelMounted` |
 | `TrendChart` | courbe temps réel multi-séries | `series[{key,label,kind}]`, `window` |
@@ -146,9 +146,15 @@ Le PoC applique la même découpe en modules ES natifs, avec un store pub/sub mi
 
 **Cartes** : verre bleu nuit, bordure fine bleutée, en-tête séparé par une ligne. Un élément lié à la sélection reçoit un contour cyan, jamais un aplat.
 
-**Tags** : `[TAG | valeur]` en monospace. La partie gauche est teintée selon la famille : équipement bleu, instrument cyan, contrôleur bleu soutenu, armoire gris. En alerte, la partie gauche passe en ambre. Une fois sélectionné, le tag est plein cyan avec un halo.
+**Tags 3D** : pastille sobre `● TAG` en monospace, le point coloré donne la famille (équipement gris clair, instrument cyan, contrôleur bleu, armoire gris). En alerte, le point passe en ambre et pulse. Sélectionné, le tag reçoit un contour cyan et un halo. Trois modes d'affichage, au choix de l'utilisateur dans la vue 3D et mémorisés dans le navigateur :
+- **Aucune** : scène nue.
+- **Essentielles** (par défaut) : 7 tags clés (CV-101, BS-101, WE-101A/B, SE-101, WIQ-101, CV-102), plus le tag sélectionné et tout tag en défaut. Seul le tag sélectionné montre sa valeur.
+- **Détaillées** : les 15 tags avec leur valeur en direct.
 
-**Graphe** : nœuds circulaires par famille (équipements bleu plein ; grandeurs cyan ; calculs bleu clair ; alarmes et défaillances en anneau ambre, plein si actif avec pulsation ; maintenance en anneau gris pointillé). Les arêtes sont indigo, avec un libellé de relation visible au survol ou sur le voisinage. Une arête « cause » est ambre.
+**Graphe** : rendu de type navigateur de base orientée graphe (Neo4j Browser) : disposition par forces, nœuds en disques pleins colorés par label avec la légende inscrite dans le disque, relations fléchées et nommées en majuscules (`MESURE`, `CAUSE`, `FAIT_PARTIE_DE`). Interactions : glisser un nœud (il reste épinglé, double-clic pour le libérer), molette pour zoomer, glisser le fond pour déplacer, survol pour isoler le voisinage, clic pour ouvrir le panneau de propriétés (`<id>`, nom, classe, relations). Les pastilles de label en haut filtrent les familles de nœuds. Une alarme ou une défaillance active porte un halo ambre pointillé qui pulse. Trois visualisations au choix, mémorisées :
+- **Graphe** : les 45 nœuds et 72 relations (par défaut dans la section Graphe).
+- **Voisinage** : le nœud sélectionné et ses voisins directs (par défaut dans les panneaux latéraux) ; cliquer un nœud recentre la vue sur lui.
+- **Couches** : colonnes par famille (équipement → grandeur → calcul → alarme → défaillance → maintenance), utile pour lire les chaînes causales.
 
 **Courbes** : fond transparent, grille à 12 % d'opacité, valeur théorique en pointillé gris, mesuré en cyan, calculé en bleu avec un léger dégradé sous la courbe. Lecture au survol, légende avec valeurs courantes.
 
@@ -157,19 +163,19 @@ Le PoC applique la même découpe en modules ES natifs, avec un store pub/sub mi
 ## 6. Structures de données
 
 ```ts
-// Tag et métadonnées inspirées CFIHOS (exemples, à remplacer par le registre TSP3)
+// Tag et métadonnées inspirées CFIHOS (exemples, à remplacer par le registre du site)
 interface Asset {
   tag: string;                 // "WE-101A"
   name: string;                // "Cellule de charge gauche"
   cls: string;                 // "Load cell" (classe d'exemple, pas un code CFIHOS officiel)
   kind: 'equipment' | 'instrument' | 'controller' | 'panel';
   fn: string;                  // fonction
-  loc: string;                 // "TSP3 › Zone convoyage 100 (EX)"
+  loc: string;                 // "Unité 100 › Zone convoyage (EX)"
   parent: string;              // "BS-101"
   related: string[];           // ["JB-101", "WIQ-101"]
   variable: string; unit: string;
   status: (s: TwinState) => string;      // état opérationnel live
-  source: 'Simulation' | 'Historian' | 'Tersus (lecture seule)';
+  source: 'Simulation' | 'Historian' | 'Contrôleur (lecture seule)';
   maint: { state: string; last: string };
   docs: string[];              // références documentaires (placeholders)
 }
@@ -198,19 +204,19 @@ Exemples réels du PoC : `js/data/assets.js` (15 tags), `js/data/graph.js` (45 n
 
 ## 7. Plan de mise en œuvre
 
-1. **Fait (v0.2)** : PoC exécutable à deux convoyeurs, sélection synchronisée 3D / P&ID / graphe / inspecteur / tendances / équations, diagnostic à règles, rapports, 14 tests du moteur.
+1. **Fait (v0.2 → v0.3)** : graphe de type Neo4j et tags 3D simplifiés avec choix de l'affichage (v0.3). PoC exécutable à deux convoyeurs, sélection synchronisée 3D / P&ID / graphe / inspecteur / tendances / équations, diagnostic à règles, rapports, 14 tests du moteur.
 2. **Socle React** : Vite + React + TS + Tailwind + shadcn/ui. Port du store (Zustand) et des données (`domain/types.ts`). Mêmes jetons de design en variables CSS / Tailwind.
 3. **Backend** : port de `sim.js` / `plant.js` en Python (`simulation/*.py`, tests pytest repris des 14 tests JS). Diffusion de l'état à 10 Hz par WebSocket FastAPI avec reconnexion.
-4. **3D** : React Three Fiber. Modèles Blender GLB nommés par tag (`userData.tag`) dès que plans et photos de TSP3 sont disponibles, avec garde-fou : la géométrie paramétrique reste le repli.
-5. **Graphe** : React Flow (dispositions ego et en couches), données servies par l'API. Étape suivante : stockage dans une base orientée graphe ou RDF.
+4. **3D** : React Three Fiber. Modèles Blender GLB nommés par tag (`userData.tag`) dès que plans et photos de l'installation sont disponibles, avec garde-fou : la géométrie paramétrique reste le repli.
+5. **Graphe** : bibliothèque force-directed (Neovis.js sur Neo4j, Cytoscape ou Sigma) avec les vues graphe, voisinage et couches, données servies par l'API. Étape suivante : stockage dans une base orientée graphe ou RDF.
 6. **P&ID** : SVG produit à partir du P&ID réel. Les symboles portent les tags officiels.
 7. **Historisation et rejeu** : PostgreSQL / TimescaleDB, export CSV/Parquet, rejeu de scénario.
 8. **Diagnostic** : remplacer les seuils indicatifs par des valeurs validées. Ajouter la détection de dérive sur historique réel et un score de santé appris.
-9. **Données réelles** : adaptateur lecture seule Tersus (interface à identifier), drapeau « réel / simulé » sur chaque valeur.
+9. **Données réelles** : adaptateur lecture seule vers le contrôleur réel (interface à identifier), drapeau « réel / simulé » sur chaque valeur.
 
 ## 8. Limites assumées
 
-- Aucune dimension, référence ou caractéristique de TSP3 n'est confirmée : toutes les valeurs sont des hypothèses modifiables (section Équations / Modèle).
-- Le contrôleur est un **modèle fonctionnel externe**. Il ne reproduit pas le firmware Schenck.
+- Aucune dimension, référence ou caractéristique d'installation réelle n'est confirmée : toutes les valeurs sont des hypothèses modifiables (section Équations / Modèle).
+- Le contrôleur est un **modèle fonctionnel externe**. Il ne reproduit pas le firmware constructeur.
 - Les causes proposées par le diagnostic sont des **hypothèses** tirées du graphe, pas des causes confirmées.
 - Le verrouillage séquentiel CV-102 → CV-101 est une logique d'exemple.

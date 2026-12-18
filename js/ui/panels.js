@@ -38,7 +38,7 @@ function hypTable(P) {
     rows += `<tr><td>${esc(p.label)}</td><td><input type="number" data-param="${p.key}" min="${p.min}" max="${p.max}" step="${p.step}" value="${v}" class="${v !== d[p.key] ? 'chg' : ''}" aria-label="${esc(p.label)}"></td><td class="mono">${esc(p.unit)}</td><td class="nt">${esc(p.note)}</td></tr>`;
   }
   return `<h3 style="margin:18px 0 6px;font-size:14px">Paramètres et hypothèses du modèle (CV-101)</h3>
-    <p class="lead">Aucune caractéristique de TSP3 n’est encore confirmée : toutes ces valeurs sont des hypothèses modifiables, à remplacer après relevé terrain. <button class="chipbtn" id="btnAlignLw">Aligner Lw contrôleur sur la géométrie</button> <span class="muted small" id="paramMsg"></span></p>
+    <p class="lead">Aucune caractéristique d’installation réelle n’est confirmée : toutes ces valeurs sont des hypothèses modifiables, à remplacer après relevé terrain. <button class="chipbtn" id="btnAlignLw">Aligner Lw contrôleur sur la géométrie</button> <span class="muted small" id="paramMsg"></span></p>
     <div class="scroll"><table class="hyp"><thead><tr><th>Paramètre</th><th>Valeur</th><th>Unité</th><th>Remarque</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
@@ -62,7 +62,7 @@ export function renderChain(el, sel) {
   el.innerHTML = `<p class="lead">Cheminement de la mesure, de la matière jusqu’au totalisateur de CV-101.</p>
   <div class="semleg"><span style="--c:var(--phys)">Grandeur physique (modèle)</span><span style="--c:var(--meas)">Signal mesuré</span><span style="--c:var(--calc)">Valeur calculée par le contrôleur</span></div>
   <div class="chain">${CHAIN.map((c, i) => `<div class="st g-${c[0]}"><h4><span>${i + 1}. ${esc(c[1])}</span>${tchip(c[2], c[2] === sel)}</h4><div class="eqt">${esc(c[3])}</div><div class="val" id="ch-${i}"></div></div>`).join('')}</div>
-  <p class="muted small" style="margin-top:10px">Modèle fonctionnel externe du contrôleur : il reproduit les fonctions documentées, pas les algorithmes internes du firmware Schenck.</p>`;
+  <p class="muted small" style="margin-top:10px">Modèle fonctionnel externe du contrôleur : il reproduit les fonctions documentées, pas les algorithmes internes du firmware constructeur.</p>`;
 }
 export function updateChain(P) { CHAIN.forEach((c, i) => { const e = document.getElementById('ch-' + i); if (e) e.textContent = c[4](P.cv1.s); }); }
 
@@ -77,7 +77,7 @@ export function reportData(P) {
 }
 export function renderReport(el, P) {
   const r = reportData(P);
-  const txt = `RAPPORT DE SIMULATION · Digital Twin pesage TSP3 (données simulées)
+  const txt = `RAPPORT DE SIMULATION · Belt Weigher Digital Twin (données simulées)
 Durée simulée        : ${fmtTime(r.dur)}
 Masse totalisée      : ${f(r.M, 3)} t  (WIQ-101)
 Masse théorique      : ${f(r.Mth, 3)} t

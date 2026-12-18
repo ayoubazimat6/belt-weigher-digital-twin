@@ -58,7 +58,7 @@ export const EQUATIONS = [
     tex: String.raw`Q_{f,k} = Q_{f,k-1} + \frac{\Delta t}{\tau}\,(Q_{raw,k} - Q_{f,k-1}), \qquad Q_{cal} = k_{span}\,Q_f`,
     live: P => { const s = P.cv1.s; return String.raw`Q_{raw} = ${n(s.Q_raw)} \;\rightarrow\; Q_f = ${n(s.Q_filtered)} \;\rightarrow\; Q_{cal} = \mathbf{${n(s.Q_calibrated)}}\ \text{kg/m}`; },
     vars: [['\\tau', 'Constante de temps du filtre', 's', null], ['k_{span}', 'Facteur d’étalonnage', '–', null]],
-    assume: 'Filtre passe-bas du 1er ordre choisi pour le modèle ; l’algorithme réel du Tersus n’est pas reproduit.',
+    assume: 'Filtre passe-bas du 1er ordre choisi pour le modèle ; l’algorithme du contrôleur réel n’est pas reproduit.',
     meaning: 'Le filtre lisse vibrations et bruit mais retarde la réponse aux variations de charge.',
   },
   {

@@ -24,7 +24,7 @@ export function renderInspector(el, P, sel, D, H) {
   const rels = EDGES.filter(e => e.from === sel || e.to === sel);
   const eqs = EQUATIONS.filter(e => e.tags.includes(sel));
   const ins = D.list.filter(i => i.tags.includes(sel));
-  const note = (() => { try { return JSON.parse(localStorage.getItem('tsp3notes') || '{}')[sel] || ''; } catch { return ''; } })();
+  const note = (() => { try { return JSON.parse(localStorage.getItem('twin.notes') || '{}')[sel] || ''; } catch { return ''; } })();
   const C = 2 * Math.PI * 27;
   const tabs = [['fiche', 'Fiche'], ['rel', `Relations ${rels.length}`], ['diag', `Diagnostic ${ins.length || ''}`], ['tree', 'Hiérarchie']];
   let body = '';

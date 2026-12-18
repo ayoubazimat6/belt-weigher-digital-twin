@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Digital Twin pesage dynamique TSP3</title>
+<title>Belt Weigher Digital Twin</title>
 <meta name="claude:search" content="Plateforme de jumeau numérique industriel pour une bascule intégratrice sur convoyeur à bande : scène 3D de deux convoyeurs avec pont peseur, cellules de charge, capteur de vitesse et armoires, tags d'équipements structurés, P&ID interactif, graphe de connaissances, tendances, équations du modèle et diagnostic. On sélectionne un équipement dans la 3D, le P&ID ou le graphe et toutes les vues se synchronisent ; on règle la simulation et on injecte des défauts. Interface sombre bleu nuit de type salle de contrôle.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
@@ -22,7 +22,7 @@
     <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="2" width="28" height="28" rx="7" fill="#0f2a55"/><path d="M7 20h18M9 20l2-6h10l2 6" stroke="#22d3ee" stroke-width="2" fill="none" stroke-linecap="round"/><circle cx="11" cy="23" r="1.8" fill="#3b82f6"/><circle cx="21" cy="23" r="1.8" fill="#3b82f6"/><path d="M16 9v5" stroke="#22d3ee" stroke-width="2" stroke-linecap="round"/></svg>
     <div>
       <h1>Belt Weigher Digital Twin</h1>
-      <span class="site" id="siteName">OCP · OFAS · TSP3</span>
+      <span class="site" id="siteName">Site de démonstration</span>
     </div>
   </div>
   <div class="status">
@@ -47,11 +47,11 @@
     <div class="ph"><h2>Jumeau 3D <span class="muted">· CV-101 → CH-102 → CV-102</span></h2>
       <div class="tools">
         <div class="seg sm" role="group" aria-label="Vues"><button data-view="overview" class="on">Ensemble</button><button data-view="station">Pesage</button><button data-view="transfer">Transfert</button><button data-view="cv2">CV-102</button><button data-view="top">Plan</button></div>
-        <button class="chipbtn on" id="btnLabels" aria-pressed="true">Tags</button>
         <button class="chipbtn acc" id="btnSim">Commandes</button>
       </div>
     </div>
     <div class="viewport" id="viewport"><div class="loading" id="loading3d">Chargement du jumeau 3D…</div>
+      <div class="vp-ctl" role="group" aria-label="Étiquettes 3D"><span>Étiquettes</span><div class="seg sm"><button data-tags="off" title="Masquer toutes les étiquettes">Aucune</button><button data-tags="key" class="on" title="Tags principaux ; valeur du tag sélectionné uniquement">Essentielles</button><button data-tags="all" title="Tous les tags avec leur valeur en direct">Détaillées</button></div></div>
       <div class="legend3d"><span><i style="background:#e6edf6"></i>Pont peseur</span><span><i style="background:#3b82f6"></i>Cellules (couleur = taux de charge)</span><span><i style="background:#38bdf8"></i>Capteurs</span><span><i style="background:#f59e0b"></i>Défaut</span></div>
     </div>
   </section>
