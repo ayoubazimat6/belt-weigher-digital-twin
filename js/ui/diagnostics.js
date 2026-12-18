@@ -1,6 +1,6 @@
-// Moteur de diagnostic à règles (préfiguration maintenance prédictive / analyse de causes).
-// Il n'utilise que des signaux observables par le contrôleur ou le variateur, pas la « vérité » du simulateur.
-// Causes et actions sont déduites du graphe de connaissances : ce sont des HYPOTHÈSES à confirmer.
+// Rule-based diagnostic engine (precursor of predictive maintenance / root-cause analysis).
+// It only uses signals observable by the controller or the drive, never the simulator's ground truth.
+// Causes and actions are derived from the knowledge graph: they are HYPOTHESES to be confirmed.
 import { causesOf, NODE } from '../data/graph.js';
 import { ASSETS } from '../data/assets.js';
 import { $, f, esc, fmtTime, tchip } from './util.js';
@@ -13,7 +13,7 @@ function slope(xs, ys) {
   return den ? num / den : 0;
 }
 
-// indicateurs de santé calculés sur l'historique
+// health indicators computed from the history
 export function indicators(P) {
   const sim = P.cv1, s = sim.s, p = sim.p, H = sim.hist;
   const cap = p.cellCap, fs = s.fs, half = s.zeroCal / 2;
@@ -31,10 +31,10 @@ export function indicators(P) {
     noise = m > 1 ? sd / m * 100 : 0;
   }
   const vm = w5.reduce((x, h) => x + h.V_measured, 0) / Math.max(1, w5.length);
-  const vd = w5.reduce((x, h) => x + h.V_real, 0) / Math.max(1, w5.length);     // vitesse variateur (supposée disponible)
+  const vd = w5.reduce((x, h) => x + h.V_real, 0) / Math.max(1, w5.length);     // drive speed (assumed available)
   const speedDev = vd > 0.2 ? (vm - vd) / vd * 100 : 0;
   const loadKg = Math.max(1, s.Q_calibrated * p.ctrlLw);
-  const errRate = driftRate / loadKg * 100;                                     // % d'erreur de débit ajoutés par minute
+  const errRate = driftRate / loadKg * 100;                                     // flow error % added per minute
   return { driftRate, imb, noise, speedDev, errRate, enough: w60.length > 100 };
 }
 
@@ -47,17 +47,17 @@ const ins = (o) => {
 
 export function insights(P) {
   const sim = P.cv1, s = sim.s, A = sim.alarms, I = indicators(P), out = [];
-  if (A.SPEED_LOSS) out.push(ins({ id: 'spd', sev: 'crit', alarm: 'SPEED_LOSS', title: 'Signal vitesse SE-101 perdu', tags: ['SE-101', 'WIQ-101'], ev: `f = ${f(s.freq, 0)} Hz alors que M-101 tourne à ${f(s.V_real, 2)} m/s. Débit calculé : ${f(s.D_calculated, 1)} t/h${P.cv1.p.ctrlFallback ? ' (vitesse de secours active)' : ' : la totalisation est interrompue'}.` }));
-  else if (Math.abs(I.speedDev) > 1.5) out.push(ins({ id: 'spdc', sev: 'warn', title: 'Incohérence vitesse SE-101 / M-101', tags: ['SE-101', 'M-101'], ev: `Écart moyen sur 5 s : ${f(I.speedDev, 2)} % entre vitesse mesurée et vitesse variateur.`, faults: ['f:slip', 'f:pulses'], actions: ['m:wheel'] }));
-  if (A.LC_DEAD) out.push(ins({ id: 'dead', sev: 'crit', alarm: 'LC_DEAD', title: 'Signal de cellule nul', tags: ['WE-101B', 'JB-101', 'WIQ-101'], ev: `u_A = ${f(s.mv1, 3)} mV, u_B = ${f(s.mv2, 3)} mV. La charge calculée chute à ${f(s.Q_calibrated, 2)} kg/m.` }));
-  if (A.LC_RANGE) out.push(ins({ id: 'rng', sev: 'crit', alarm: 'LC_RANGE', title: 'Cellule hors plage', tags: ['WE-101A', 'WE-101B'], ev: `Signal au-delà de la pleine échelle (${f(s.fs, 0)} mV).`, faults: ['f:drift', 'f:buildup'], actions: ['m:cell', 'm:zero'] }));
-  if (!A.LC_DEAD && Math.abs(I.imb) > 3) out.push(ins({ id: 'imb', sev: Math.abs(I.imb) > 15 ? 'crit' : 'warn', alarm: 'LC_IMBALANCE', title: 'Déséquilibre WE-101A / WE-101B', tags: ['WE-101A', 'WE-101B', 'BS-101'], ev: `Répartition nette gauche/droite : ${f(I.imb, 1)} % (référence de mise en service supposée 0 %).` }));
-  if (I.enough && Math.abs(I.driftRate) > 0.15) out.push(ins({ id: 'drift', sev: 'warn', title: 'Dérive du zéro suspectée', tags: ['WE-101A', 'WIQ-101'], ev: `L’écart net entre cellules évolue de ${f(I.driftRate, 2)} kg/min sur 60 s, sans variation de charge correspondante, soit environ ${f(Math.abs(I.errRate), 2)} % d’erreur de débit supplémentaire par minute (projection linéaire).`, faults: ['f:drift', 'f:buildup'], actions: ['m:zero', 'm:clean'] }));
-  if (A.ZERO_DEV) out.push(ins({ id: 'zero', sev: 'warn', alarm: 'ZERO_DEV', title: 'Écart de zéro à vide', tags: ['BS-101', 'WIQ-101'], ev: `Bande vide mais Q = ${f(s.Q_calibrated, 2)} kg/m. Un réglage du zéro est recommandé.` }));
-  if (I.noise > 2) out.push(ins({ id: 'noise', sev: 'warn', title: 'Signal de charge bruité', tags: ['BS-101', 'WE-101A', 'WE-101B'], ev: `Bruit haute fréquence ≈ ${f(I.noise, 1)} % de la charge. Le filtre τ = ${f(P.cv1.p.ctrlTau, 1)} s l’atténue au prix d’un retard.`, faults: ['f:vib', 'f:noise'], actions: ['m:cell'] }));
-  if (A.FLOW_HIGH) out.push(ins({ id: 'high', sev: 'warn', alarm: 'FLOW_HIGH', title: 'Débit au-dessus du seuil haut', tags: ['WIQ-101', 'HO-101'], ev: `D = ${f(s.D_calculated, 1)} t/h > ${f(P.cv1.p.ctrlDmax, 0)} t/h.`, faults: [], actions: [] }));
-  if (P.interlock) out.push(ins({ id: 'lock', sev: 'info', title: 'Verrouillage séquentiel actif', tags: ['MCC-100', 'CV-102', 'CV-101'], ev: 'CV-102 est arrêté : CV-101 n’est pas autorisé à démarrer (logique de séquence hypothétique).', faults: [], actions: [] }));
-  if (s.zeroing) out.push(ins({ id: 'zeroing', sev: 'info', title: 'Réglage du zéro en cours', tags: ['WIQ-101'], ev: 'Moyenne de la charge sur un tour de bande. La bande doit être vide.', faults: [], actions: [] }));
+  if (A.SPEED_LOSS) out.push(ins({ id: 'spd', sev: 'crit', alarm: 'SPEED_LOSS', title: 'SE-101 speed signal lost', tags: ['SE-101', 'WIQ-101'], ev: `f = ${f(s.freq, 0)} Hz while M-101 runs at ${f(s.V_real, 2)} m/s. Calculated flow: ${f(s.D_calculated, 1)} t/h${P.cv1.p.ctrlFallback ? ' (fallback speed active)' : ': totalization is interrupted'}.` }));
+  else if (Math.abs(I.speedDev) > 1.5) out.push(ins({ id: 'spdc', sev: 'warn', title: 'SE-101 / M-101 speed mismatch', tags: ['SE-101', 'M-101'], ev: `Mean 5 s deviation between measured speed and drive speed: ${f(I.speedDev, 2)} %.`, faults: ['f:slip', 'f:pulses'], actions: ['m:wheel'] }));
+  if (A.LC_DEAD) out.push(ins({ id: 'dead', sev: 'crit', alarm: 'LC_DEAD', title: 'Load cell signal at zero', tags: ['WE-101B', 'JB-101', 'WIQ-101'], ev: `u_A = ${f(s.mv1, 3)} mV, u_B = ${f(s.mv2, 3)} mV. Calculated loading drops to ${f(s.Q_calibrated, 2)} kg/m.` }));
+  if (A.LC_RANGE) out.push(ins({ id: 'rng', sev: 'crit', alarm: 'LC_RANGE', title: 'Load cell out of range', tags: ['WE-101A', 'WE-101B'], ev: `Signal beyond full scale (${f(s.fs, 0)} mV).`, faults: ['f:drift', 'f:buildup'], actions: ['m:cell', 'm:zero'] }));
+  if (!A.LC_DEAD && Math.abs(I.imb) > 3) out.push(ins({ id: 'imb', sev: Math.abs(I.imb) > 15 ? 'crit' : 'warn', alarm: 'LC_IMBALANCE', title: 'WE-101A / WE-101B imbalance', tags: ['WE-101A', 'WE-101B', 'BS-101'], ev: `Net left/right split: ${f(I.imb, 1)} % (commissioning reference assumed 0 %).` }));
+  if (I.enough && Math.abs(I.driftRate) > 0.15) out.push(ins({ id: 'drift', sev: 'warn', title: 'Suspected zero drift', tags: ['WE-101A', 'WIQ-101'], ev: `Net difference between cells changes by ${f(I.driftRate, 2)} kg/min over 60 s with no matching load change, i.e. about ${f(Math.abs(I.errRate), 2)} % additional flow error per minute (linear projection).`, faults: ['f:drift', 'f:buildup'], actions: ['m:zero', 'm:clean'] }));
+  if (A.ZERO_DEV) out.push(ins({ id: 'zero', sev: 'warn', alarm: 'ZERO_DEV', title: 'Empty-belt zero deviation', tags: ['BS-101', 'WIQ-101'], ev: `Empty belt but Q = ${f(s.Q_calibrated, 2)} kg/m. A zero calibration is recommended.` }));
+  if (I.noise > 2) out.push(ins({ id: 'noise', sev: 'warn', title: 'Noisy load signal', tags: ['BS-101', 'WE-101A', 'WE-101B'], ev: `High-frequency noise ≈ ${f(I.noise, 1)} % of load. The τ = ${f(P.cv1.p.ctrlTau, 1)} s filter attenuates it at the cost of a delay.`, faults: ['f:vib', 'f:noise'], actions: ['m:cell'] }));
+  if (A.FLOW_HIGH) out.push(ins({ id: 'high', sev: 'warn', alarm: 'FLOW_HIGH', title: 'Flow above high threshold', tags: ['WIQ-101', 'HO-101'], ev: `D = ${f(s.D_calculated, 1)} t/h > ${f(P.cv1.p.ctrlDmax, 0)} t/h.`, faults: [], actions: [] }));
+  if (P.interlock) out.push(ins({ id: 'lock', sev: 'info', title: 'Sequence interlock active', tags: ['MCC-100', 'CV-102', 'CV-101'], ev: 'CV-102 is stopped: CV-101 is not permitted to start (assumed sequence logic).', faults: [], actions: [] }));
+  if (s.zeroing) out.push(ins({ id: 'zeroing', sev: 'info', title: 'Zero calibration in progress', tags: ['WIQ-101'], ev: 'Averaging the load over one belt revolution. The belt must be empty.', faults: [], actions: [] }));
   return { list: out, I };
 }
 
@@ -68,35 +68,35 @@ export function health(list) {
   return h;
 }
 
-const SEV = { crit: 'Critique', warn: 'Avertissement', info: 'Information' };
+const SEV = { crit: 'Critical', warn: 'Warning', info: 'Info' };
 export const insightHTML = i => `<div class="ins ${i.sev}"><h4><span>${esc(i.title)}</span><span class="badge">${SEV[i.sev]}</span></h4>
   <div class="ev">${esc(i.ev)}</div>
   <div>${i.tags.map(t => tchip(t)).join('')}</div>
-  ${i.causes.length || i.actions.length ? `<dl class="rc">${i.causes.length ? `<dt>Causes possibles</dt><dd>${i.causes.map(esc).join(' · ')}</dd>` : ''}${i.actions.length ? `<dt>Actions</dt><dd>${i.actions.map(esc).join(' · ')}</dd>` : ''}</dl>` : ''}
-  <div class="conf">Règle heuristique · causes issues du graphe de connaissances, à confirmer sur site</div></div>`;
+  ${i.causes.length || i.actions.length ? `<dl class="rc">${i.causes.length ? `<dt>Possible causes</dt><dd>${i.causes.map(esc).join(' · ')}</dd>` : ''}${i.actions.length ? `<dt>Actions</dt><dd>${i.actions.map(esc).join(' · ')}</dd>` : ''}</dl>` : ''}
+  <div class="conf">Heuristic rule · causes taken from the knowledge graph, to be confirmed on site</div></div>`;
 
 export function renderDiag(el, P, D, H, sel) {
   const { list, I } = D;
   const notes = (() => { try { return JSON.parse(localStorage.getItem('twin.notes') || '{}'); } catch { return {}; } })();
   const nList = Object.entries(notes).filter(([, v]) => v.trim());
   el.innerHTML = `<div class="diag"><div>
-    <h3>Diagnostic en cours (${list.length})</h3>
-    ${list.length ? list.map(insightHTML).join('') : '<div class="okmsg">Aucune anomalie détectée par les règles. Injectez une perturbation depuis « Commandes » pour observer la détection.</div>'}
-    <h3 style="margin-top:14px">Journal des évènements</h3>
+    <h3>Active diagnostics (${list.length})</h3>
+    ${list.length ? list.map(insightHTML).join('') : '<div class="okmsg">No anomaly detected by the rules. Inject a perturbation from Controls to watch the detection.</div>'}
+    <h3 style="margin-top:14px">Event log</h3>
     <div class="log">${P.cv1.events.slice(0, 80).map(e => `<div class="${e.level}"><span>${fmtTime(e.t)}</span><span>${esc(e.msg)}</span></div>`).join('')}</div>
   </div><div>
-    <h3>Indicateurs de tendance</h3>
+    <h3>Trend indicators</h3>
     <div class="ind">
-      <div><b>${f(I.driftRate, 2)}</b><span>Vitesse de dérive (kg/min)</span></div>
-      <div><b>${f(I.errRate, 2)} %/min</b><span>Effet projeté sur le débit</span></div>
-      <div><b>${f(I.imb, 1)} %</b><span>Déséquilibre cellules</span></div>
-      <div><b>${f(I.noise, 1)} %</b><span>Bruit de charge</span></div>
-      <div><b>${f(I.speedDev, 2)} %</b><span>Cohérence vitesse</span></div>
+      <div><b>${f(I.driftRate, 2)}</b><span>Drift rate (kg/min)</span></div>
+      <div><b>${f(I.errRate, 2)} %/min</b><span>Projected effect on flow</span></div>
+      <div><b>${f(I.imb, 1)} %</b><span>Cell imbalance</span></div>
+      <div><b>${f(I.noise, 1)} %</b><span>Load noise</span></div>
+      <div><b>${f(I.speedDev, 2)} %</b><span>Speed consistency</span></div>
     </div>
-    <h3>Santé des actifs</h3>
+    <h3>Asset health</h3>
     ${Object.entries(H).sort((a, b) => a[1] - b[1]).map(([t, v]) => `<button class="hbar ${v < 80 ? 'w' : ''}" data-pick="${t}"><span class="t">${t}</span><span class="b"><i style="width:${v}%"></i></span><span class="s">${v}</span></button>`).join('')}
-    <h3 style="margin-top:14px">Notes de maintenance</h3>
-    ${nList.length ? nList.map(([t, v]) => `<div class="rel">${tchip(t)}<span>${esc(v)}</span></div>`).join('') : '<p class="muted small">Aucune note. Ajoutez-en depuis la fiche d’un équipement.</p>'}
-    <p class="note-pm">Préfiguration : ces règles et indicateurs sont la base d’une maintenance prédictive (modèles de dérive, scores de santé appris sur l’historique) et d’une analyse de causes guidée par le graphe.</p>
+    <h3 style="margin-top:14px">Maintenance notes</h3>
+    ${nList.length ? nList.map(([t, v]) => `<div class="rel">${tchip(t)}<span>${esc(v)}</span></div>`).join('') : '<p class="muted small">No notes. Add one from an asset datasheet.</p>'}
+    <p class="note-pm">Outlook: these rules and indicators are a basis for predictive maintenance (drift models, health scores learned from history) and graph-guided root-cause analysis. No AI agent is implemented in this PoC.</p>
   </div></div>`;
 }

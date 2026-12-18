@@ -1,8 +1,8 @@
-// État partagé de l'interface (équivalent minimal d'un store Zustand) :
-// la sélection d'un tag est la colonne vertébrale qui synchronise 3D, P&ID, graphe, tendances et équations.
+// Shared UI state (minimal Zustand-like store):
+// the selected tag is the single asset identifier that synchronizes 3D, schematic, graph, trends and equations.
 const listeners = new Set();
 export const store = {
-  state: { sel: 'WIQ-101', section: 'overview' },
+  state: { sel: 'WIQ-101', section: 'engineering' },
   set(patch) {
     const prev = this.state;
     this.state = { ...prev, ...patch };

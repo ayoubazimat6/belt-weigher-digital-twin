@@ -1,17 +1,17 @@
-// Courbes de tendance (canvas), liées aux tags. Couleurs sémantiques :
-// physique/théorique = gris clair pointillé, mesuré = cyan, calculé = bleu électrique.
+// Trend charts (canvas), linked to tags. Semantic colours:
+// physical/true = dashed light grey, measured = cyan, calculated = electric blue.
 import { $, f, esc, color, fmtTime, tchip } from './util.js';
 
 export const CHARTS = [
-  { id: 'flow', t: 'Débit massique (t/h)', tags: ['WIQ-101', 'CH-102', 'BS-101'], s: [['D_theo', 'Théorique', '--phys', 1], ['D_calculated', 'Calculé WIQ-101', '--calc'], ['chute', 'Transfert CH-102', '--sem']] },
-  { id: 'speed', t: 'Vitesse de bande (m/s)', tags: ['SE-101', 'M-101', 'CV-101', 'CV-102', 'M-102', 'SE-102'], s: [['V_real', 'CV-101 réelle', '--phys', 1], ['V_measured', 'SE-101 mesurée', '--meas'], ['V2', 'CV-102', '--sem']] },
-  { id: 'load', t: 'Charge linéique (kg/m)', tags: ['BS-101', 'HO-101', 'WIQ-101'], s: [['Q_real', 'Réelle sur le pont', '--phys', 1], ['Q_raw', 'Brute', '--meas'], ['Q_calibrated', 'Filtrée + étalonnée', '--calc']] },
-  { id: 'cells', t: 'Sorties des cellules (mV)', tags: ['WE-101A', 'WE-101B', 'JB-101'], s: [['mv1', 'WE-101A', '--meas'], ['mv2', 'WE-101B', '--calc']] },
-  { id: 'total', t: 'Masse totalisée (t)', tags: ['WIQ-101'], s: [['M_theo', 'Théorique', '--phys', 1], ['M_totalized', 'Totalisateur', '--calc']] },
-  { id: 'err', t: 'Écarts mesuré − théorique (%)', tags: ['WIQ-101'], s: [['errDrel', 'Débit', '--calc'], ['errMrel', 'Totalisation', '--warn']], zero: true },
-  { id: 'events', t: 'États d’alarme et défauts simulés', tags: ['WIQ-101', 'MCC-100'], timeline: true },
+  { id: 'flow', t: 'Mass flow rate (t/h)', tags: ['WIQ-101', 'CH-102', 'BS-101'], s: [['D_theo', 'True (simulated)', '--phys', 1], ['D_calculated', 'WIQ-101 calculated', '--calc'], ['chute', 'CH-102 transfer', '--sem']] },
+  { id: 'speed', t: 'Belt speed (m/s)', tags: ['SE-101', 'M-101', 'CV-101', 'CV-102', 'M-102', 'SE-102'], s: [['V_real', 'CV-101 true', '--phys', 1], ['V_measured', 'SE-101 measured', '--meas'], ['V2', 'CV-102', '--sem']] },
+  { id: 'load', t: 'Belt loading (kg/m)', tags: ['BS-101', 'HO-101', 'WIQ-101'], s: [['Q_real', 'True on weighbridge', '--phys', 1], ['Q_raw', 'Raw', '--meas'], ['Q_calibrated', 'Filtered + calibrated', '--calc']] },
+  { id: 'cells', t: 'Load cell outputs (mV)', tags: ['WE-101A', 'WE-101B', 'JB-101'], s: [['mv1', 'WE-101A', '--meas'], ['mv2', 'WE-101B', '--calc']] },
+  { id: 'total', t: 'Totalized mass (t)', tags: ['WIQ-101'], s: [['M_theo', 'True (simulated)', '--phys', 1], ['M_totalized', 'Totalizer', '--calc']] },
+  { id: 'err', t: 'Measured − true error (%, 1 s avg)', tags: ['WIQ-101'], s: [['errDrel', 'Flow rate', '--calc'], ['errMrel', 'Totalized mass', '--warn']], zero: true, avg: 5 },
+  { id: 'events', t: 'Alarm states and simulated faults', tags: ['WIQ-101', 'MCC-100'], timeline: true },
 ];
-const ROWS = [['SPEED_LOSS', 'al'], ['LC_DEAD', 'al'], ['LC_IMBALANCE', 'al'], ['ZERO_DEV', 'al'], ['FLOW_HIGH', 'al'], ['drift', 'faults', 'Dérive zéro'], ['gain', 'faults', 'Gain cellule'], ['lcfail', 'faults', 'Rupture cellule'], ['vib', 'faults', 'Vibrations'], ['buildup', 'faults', 'Encrassement'], ['misalign', 'faults', 'Désalignement'], ['slip', 'faults', 'Glissement'], ['pulses', 'faults', 'Impulsions'], ['spdloss', 'faults', 'Coupure vitesse']];
+const ROWS = [['SPEED_LOSS', 'al'], ['LC_DEAD', 'al'], ['LC_IMBALANCE', 'al'], ['ZERO_DEV', 'al'], ['FLOW_HIGH', 'al'], ['drift', 'faults', 'Zero drift'], ['gain', 'faults', 'Cell gain'], ['lcfail', 'faults', 'Cell failure'], ['vib', 'faults', 'Vibration'], ['buildup', 'faults', 'Buildup'], ['misalign', 'faults', 'Misalignment'], ['slip', 'faults', 'Wheel slip'], ['pulses', 'faults', 'Missed pulses'], ['spdloss', 'faults', 'Speed loss']];
 
 let hover = null;
 export function buildCharts(el, list, sel, redraw) {
@@ -27,12 +27,13 @@ const niceStep = x => { const p = 10 ** Math.floor(Math.log10(x || 1)), n = x / 
 export function drawCharts(list, H, tNow, win) {
   const tEnd = Math.max(win, tNow), tStart = tEnd - win;
   let i0 = H.findIndex(h => h.t >= tStart); if (i0 < 0) i0 = H.length;
-  const data = H.slice(Math.max(0, i0 - 1));
+  const data0 = H.slice(Math.max(0, i0 - 1));
   const ink = color('--muted'), grid = 'rgba(110,160,240,.12)';
   const hT = hover === null ? null : tStart + hover * win;
-  let hi = data.length - 1;
-  if (hT !== null) { hi = data.findIndex(h => h.t >= hT); if (hi < 0) hi = data.length - 1; }
+  let hi = data0.length - 1;
+  if (hT !== null) { hi = data0.findIndex(h => h.t >= hT); if (hi < 0) hi = data0.length - 1; }
   for (const c of list) {
+    let data = data0;
     const cv = $('cv-' + c.id); if (!cv) continue;
     const dpr = Math.min(2, devicePixelRatio || 1), W = cv.clientWidth, Hh = cv.clientHeight;
     if (!W) continue;
@@ -58,9 +59,11 @@ export function drawCharts(list, H, tNow, win) {
           if ((!on || j === data.length - 1) && start !== null) { g.fillRect(X(start), y + 2, Math.max(2, X(h.t) - X(start)), rh - 4); start = null; }
         });
       });
-      $('lg-' + c.id).innerHTML = '<span><i style="background:var(--warn)"></i>Alarme active</span><span><i style="background:rgba(251,146,60,.55)"></i>Perturbation injectée</span>';
+      $('lg-' + c.id).innerHTML = '<span><i style="background:var(--warn)"></i>Active alarm</span><span><i style="background:rgba(251,146,60,.55)"></i>Injected perturbation</span>';
       continue;
     }
+    // optional display moving average (labelled in the chart title), e.g. pulse-count quantization on ε_D
+    if (c.avg) data = data0.map((h, j) => { const o = { ...h }; for (const [k] of c.s) { let a = 0, n = 0; for (let m = Math.max(0, j - c.avg + 1); m <= j; m++) { a += data0[m][k]; n++; } o[k] = a / n; } return o; });
     let lo = Infinity, hi2 = -Infinity;
     for (const h of data) for (const [k] of c.s) { const v = h[k]; if (v === undefined) continue; if (v < lo) lo = v; if (v > hi2) hi2 = v; }
     if (!Number.isFinite(lo)) { lo = 0; hi2 = 1; }
@@ -76,7 +79,7 @@ export function drawCharts(list, H, tNow, win) {
       const cc = color(col);
       g.strokeStyle = cc; g.lineWidth = dash ? 1.5 : 1.8; g.setLineDash(dash ? [5, 4] : []);
       g.beginPath(); data.forEach((h, j) => { const x = X(h.t), y = Y(h[k] ?? 0); j ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke();
-      if (!dash) { // halo léger sous la courbe principale
+      if (!dash) { // soft glow under the main curve
         g.lineTo(X(data.at(-1)?.t ?? 0), T + ph); g.lineTo(X(data[0]?.t ?? 0), T + ph); g.closePath();
         const gr = g.createLinearGradient(0, T, 0, T + ph); gr.addColorStop(0, cc.replace('rgb', 'rgba').replace(')', ',.10)')); gr.addColorStop(1, 'rgba(0,0,0,0)');
         g.fillStyle = gr; g.fill();

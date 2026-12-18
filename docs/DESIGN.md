@@ -1,3 +1,5 @@
+> **Note (v0.4):** this design document describes v0.3 and is written in French. The application itself is now English-only; see `README.md` and `docs/DEMO.md` for the v0.4 Engineering Overview, drawing, physics model and Presentation Mode.
+
 # Belt Weigher Digital Twin : conception de l'interface v0.3
 
 > Toutes les valeurs de l'application sont **simulées**. Tags, classes et métadonnées sont des **exemples structurés** (inspiration CFIHOS / ISA 5.1). Ce ne sont ni le dictionnaire officiel CFIHOS ni un registre d'équipements réel. Les champs incertains portent le badge `EX`.

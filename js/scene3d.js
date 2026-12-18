@@ -1,17 +1,17 @@
-// Jumeau 3D paramétrique : CV-101 (pesé) → CH-102 → CV-102, armoires PNL-101 et MCC-100.
-// Géométrie générée par code à partir des paramètres (hypothèses) ; à remplacer par des
-// modèles GLB issus de Blender une fois les plans du site disponibles.
-// Chaque objet porte son tag (userData.tag) : la sélection est partagée avec le P&ID et le graphe.
+// Parametric 3D twin: CV-101 (weighed) → CH-102 → CV-102, panels PNL-101 and MCC-100.
+// Geometry generated in code from the parameters (assumptions); to be replaced by
+// GLB models once plant drawings are available.
+// Each object carries its tag (userData.tag): the selection is shared with the schematic and the graph.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 
-// Tags montrés en mode « Essentielles » (les autres apparaissent s'ils sont sélectionnés ou en défaut).
+// Tags shown in "Key tags" mode (the others appear when selected or in fault).
 const KEY_TAGS = new Set(['CV-101', 'BS-101', 'WE-101A', 'WE-101B', 'SE-101', 'WIQ-101', 'CV-102']);
 
 const TROUGH = 25 * Math.PI / 180;
 const MAT_SEG = 300, MAT_PTS = 11;
-const H1 = 1.6, R1 = 0.3;             // CV-101 : hauteur brin porteur, rayon tambours (hypothèses visuelles)
+const H1 = 1.6, R1 = 0.3;             // CV-101: carrying-belt height, pulley radius (visual assumptions)
 const H2 = 0.9, R2 = 0.25, PITCH2 = 7 * Math.PI / 180;
 
 const troughY = (z, B) => { const c = 0.19 * B, a = Math.abs(z); return a <= c ? 0 : (a - c) * Math.tan(TROUGH); };
@@ -37,6 +37,7 @@ export class Scene3D {
     sc.fog = new THREE.Fog(0x061226, 45, 120);
     this.camera = new THREE.PerspectiveCamera(38, w / h, 0.1, 400);
     this.controls = new OrbitControls(this.camera, r.domElement);
+    this.controls.addEventListener('start', () => { this.tween = null; });
     this.controls.enableDamping = true;
     this.controls.maxPolarAngle = Math.PI * 0.48;
     sc.add(new THREE.HemisphereLight(0xbcd6ff, 0x0a1a33, 1.15));
@@ -81,7 +82,7 @@ export class Scene3D {
     });
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(container);
 
-    // anneau et faisceau de sélection
+    // selection ring and beam
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.05, 64), new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
     this.ring.rotation.x = -Math.PI / 2; this.ring.visible = false; sc.add(this.ring);
     this.beam = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1, 8), new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.6 }));
@@ -90,7 +91,7 @@ export class Scene3D {
     this.clock = 0;
   }
 
-  // --- utilitaires ------------------------------------------------------------
+  // --- utilities ------------------------------------------------------------
   tagged(tag, parent, ...objs) {
     let g = this.parts[tag];
     if (!g) { g = new THREE.Group(); g.userData.tag = tag; this.parts[tag] = g; (parent || this.root).add(g); }
@@ -130,7 +131,7 @@ export class Scene3D {
     return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t }));
   }
 
-  // convoyeur générique en repère local (x le long de la bande), placé par un groupe
+  // generic conveyor in a local frame (x along the belt), placed by a group
   conveyor(o) {
     const { tag, motorTag, L, B, H, R, pos, yaw = 0, pitch = 0, idlerStep = 1.2, skip = [] } = o;
     const M = this.M, zs = B / 2 + 0.18;
@@ -139,15 +140,15 @@ export class Scene3D {
     this.root.add(G);
     const cv = this.tagged(tag, G);
     const add = (...objs) => objs.forEach(m => { m.castShadow = m.receiveShadow = true; cv.add(m); });
-    // longerons + pieds verticaux jusqu'au sol (compensation de l'inclinaison)
+    // stringers + vertical legs down to the floor (inclination compensated)
     for (const s of [-1, 1]) add(this.box(L, 0.16, 0.08, M.frame, L / 2, H - 0.32, s * zs));
     for (let x = 1; x < L; x += 3) {
       const yt = H - 0.4, top = pos.y + x * Math.sin(pitch) + yt * Math.cos(pitch);
-      const len = top; // pied vertical dans le repère monde
+      const len = top; // vertical leg in world frame
       for (const s of [-1, 1]) { const leg = this.box(0.09, len, 0.09, M.frame, x - Math.sin(pitch) * len / 2, yt - Math.cos(pitch) * len / 2, s * zs); leg.rotation.z = -pitch; add(leg); }
       add(this.box(0.06, 0.06, 2 * zs, M.frame, x, H - 0.75, 0));
     }
-    // bande (brin porteur en auge + brin de retour + enroulements)
+    // belt (troughed carrying side + return side + wraps)
     const tex = this.beltTexture(); tex.repeat.set(L / 4, 1);
     const tex2 = tex.clone(); tex2.needsUpdate = true; tex2.repeat.set(L / 4, 1);
     const gb = new THREE.PlaneGeometry(L, B, Math.round(L / 0.5), 8), p = gb.attributes.position;
@@ -160,7 +161,7 @@ export class Scene3D {
       wrap(L, Math.PI * 1.5), wrap(0, Math.PI / 2));
     const tail = this.cyl(R, B + 0.1, M.dark, 0, H - R, 0), head = this.cyl(R, B + 0.1, M.dark, L, H - R, 0);
     add(tail, head);
-    // stations porteuses et de retour
+    // carrying and return idlers
     const idler = (x) => {
       const c = 0.38 * B, wl = 0.33 * B, rr = 0.065;
       add(this.cyl(rr, c, M.roller, x, H - rr, 0));
@@ -174,9 +175,9 @@ export class Scene3D {
     };
     for (let x = 0.8; x < L - 0.5; x += idlerStep) if (!skip.some(([a, b]) => x > a && x < b)) idler(x);
     for (let x = 1.5; x < L - 0.5; x += 3) add(this.cyl(0.06, B + 0.1, M.roller, x, H - 2 * R - 0.065, 0));
-    // motoréducteur en tête
+    // geared motor at the head
     this.tagged(motorTag, G, this.box(0.6, 0.5, 0.55, M.motor, L - 0.05, H - R - 0.05, -(zs + 0.55)), this.cyl(0.32, 0.12, M.motor, L - 0.05, H - R - 0.05, -(zs + 0.22)), this.cyl(0.05, 0.35, M.roller, L, H - R, -(zs + 0.05)));
-    // matière (maillage déformable)
+    // material (deformable mesh)
     const mg = new THREE.BufferGeometry();
     mg.setAttribute('position', new THREE.BufferAttribute(new Float32Array((MAT_SEG + 1) * MAT_PTS * 3), 3));
     const idx = [];
@@ -195,7 +196,7 @@ export class Scene3D {
     const M = this.M, L = p.convLength, B = p.beltWidth, a = p.idlerSpacing, n = p.nWeighIdlers, xb = p.bridgePos;
     const half = (n - 1) * a / 2;
 
-    // ---- CV-101 et sa bascule
+    // ---- CV-101 and its belt scale
     const c1 = this.c1 = this.conveyor({ tag: 'CV-101', motorTag: 'M-101', L, B, H: H1, R: R1, pos: new THREE.Vector3(0, 0, 0), idlerStep: a, skip: [[xb - half - 0.05, xb + half + 0.05]] });
     const zs = c1.zs;
     const bw = [];
@@ -239,7 +240,7 @@ export class Scene3D {
       cable([[xs, yr - 0.2, 0.44], [xs, 0.06, 0.5], [xs - 1, 0.04, -zs - 0.5], [xb + 0.3, 0.05, zc + 0.6], [xb + 0.3, 0.3, zc + 0.25]]),
     );
 
-    // ---- CH-102 et CV-102 (perpendiculaire, incliné)
+    // ---- CH-102 and CV-102 (perpendicular, inclined)
     const xt = L + 0.75;
     const c2 = this.c2 = this.conveyor({ tag: 'CV-102', motorTag: 'M-102', L: 30, B, H: H2, R: R2, pos: new THREE.Vector3(xt, 0, 1.5), yaw: Math.PI / 2, pitch: PITCH2, idlerStep: 1.4 });
     const hood = [
@@ -259,7 +260,7 @@ export class Scene3D {
     const tz = Math.abs(zm) - zs - 0.7;
     this.root.add(this.box(0.3, 0.05, tz, tray, xm + 1.6, 2.6, -(zs + 0.7) - tz / 2), this.box(L - xm - 1.4, 0.05, 0.3, tray, (xm + 1.6 + L) / 2, 2.6, -(zs + 0.7)));
 
-    // ---- étiquettes (tags + valeurs process)
+    // ---- labels (tags + process values)
     const ch = (tag, x, y, z, cls, parent = this.root) => this.chip(tag, parent, x, y, z, cls);
     ch('CV-101', L * 0.3, H1 + 0.6, zs + 0.4, 'eq');
     ch('HO-101', xf, H1 + 2.05, 0, 'eq');
@@ -283,7 +284,7 @@ export class Scene3D {
     if (this.selected) this.select(this.selected);
   }
 
-  view(name) {
+  view(name, instant = false) {
     const L = this.p.convLength, xb = this.p.bridgePos;
     const v = {
       overview: [[xb - 4, 10, 15], [L * 0.62, 0.8, -4]],
@@ -293,16 +294,30 @@ export class Scene3D {
       top: [[L * 0.65, 44, -6], [L * 0.65, 0, -6.1]],
     }[name];
     if (!v) return;
-    this.camera.position.set(...v[0]); this.controls.target.set(...v[1]); this.controls.update();
+    this.flyTo(new THREE.Vector3(...v[0]), new THREE.Vector3(...v[1]), instant);
   }
 
-  focus(tag) {
+  // Smooth camera transition (ease in-out), advanced in update().
+  flyTo(pos, target, instant = false, dur = 1.6) {
+    if (instant || !this.camSet) { this.tween = null; this.camera.position.copy(pos); this.controls.target.copy(target); this.controls.update(); return; }
+    this.tween = { p0: this.camera.position.clone(), t0: this.controls.target.clone(), p1: pos, t1: target, k: 0, dur };
+  }
+  stepTween(dt) {
+    const w = this.tween; if (!w) return;
+    w.k = Math.min(1, w.k + dt / w.dur);
+    const e = w.k < 0.5 ? 4 * w.k ** 3 : 1 - (-2 * w.k + 2) ** 3 / 2;
+    this.camera.position.lerpVectors(w.p0, w.p1, e); this.controls.target.lerpVectors(w.t0, w.t1, e);
+    if (w.k >= 1) this.tween = null;
+  }
+  setAutoRotate(on, speed = 0.6) { this.controls.autoRotate = on; this.controls.autoRotateSpeed = speed; }
+
+  focus(tag, instant = false) {
     const g = this.parts?.[tag]; if (!g) return;
     const b = new THREE.Box3().setFromObject(g), c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3()).length();
     const d = Math.max(3.5, Math.min(32, s * 1.3));
     const dir = this.camera.position.clone().sub(this.controls.target).normalize();
-    this.controls.target.copy(c); this.camera.position.copy(c.clone().add(dir.multiplyScalar(d)));
-    this.controls.update();
+    this.flyTo(c.clone().add(dir.multiplyScalar(d)), c, instant);
+
   }
 
   highlight(tag, on) {
@@ -327,8 +342,8 @@ export class Scene3D {
     this.beam.position.set(c.x, b.min.y / 2, c.z); this.beam.scale.set(1, Math.max(0.01, b.min.y), 1); this.beam.visible = b.min.y > 0.2;
   }
 
-  // Affichage des étiquettes 3D : 'off' (aucune), 'key' (tags essentiels, valeur du tag sélectionné seulement),
-  // 'all' (tous les tags avec leur valeur). Géré en CSS : CSS2DRenderer réécrit style.display à chaque image.
+  // 3D label display: 'off' (none), 'key' (key tags, value on the selected tag only),
+  // 'all' (every tag with its value). Handled in CSS: CSS2DRenderer rewrites style.display every frame.
   setTagMode(mode) { this.tagMode = mode; this.labels.domElement.dataset.mode = mode; }
 
   resize() {
@@ -378,8 +393,8 @@ export class Scene3D {
     const val = {
       'CV-101': `${fx(s.V_real, 2)} m/s`, 'HO-101': `${fx(s.qFeed, 1)} kg/m`, 'BS-101': `Q ${fx(s.Q_calibrated, 2)} kg/m`,
       'WE-101A': `${fx(s.mv1, 3)} mV`, 'WE-101B': `${fx(s.mv2, 3)} mV`, 'JB-101': `Σ ${fx(s.mv1 + s.mv2, 2)} mV`,
-      'SE-101': `${fx(s.V_measured, 3)} m/s`, 'WIQ-101': `${fx(s.D_calculated, 1)} t/h`, 'M-101': u.running ? 'Marche' : 'Arrêt',
-      'CH-102': `${fx(P.chute * 3.6, 0)} t/h`, 'CV-102': `${fx(s2.V_real, 2)} m/s`, 'M-102': P.cv2.u.running ? 'Marche' : 'Arrêt',
+      'SE-101': `${fx(s.V_measured, 3)} m/s`, 'WIQ-101': `${fx(s.D_calculated, 1)} t/h`, 'M-101': u.running ? 'Running' : 'Stopped',
+      'CH-102': `${fx(P.chute * 3.6, 0)} t/h`, 'CV-102': `${fx(s2.V_real, 2)} m/s`, 'M-102': P.cv2.u.running ? 'Running' : 'Stopped',
       'SE-102': s2.V_real > 0.3 ? 'Rotation OK' : 'Sous-vitesse', 'MCC-100': P.interlock ? 'Verrouillage' : 'Permissif OK',
     };
     const warn = { 'WE-101B': u.cell2Fault, 'SE-101': !!P.cv1.alarms.SPEED_LOSS || u.slip > 0 || u.missPulses > 0 || u.speedLoss, 'WE-101A': u.zeroDrift !== 0 || !!P.cv1.alarms.LC_RANGE, 'BS-101': u.buildup > 0 || u.misalign !== 0, 'MCC-100': P.interlock, 'WIQ-101': Object.values(P.cv1.alarms).some(a => a.level === 'alarm') };
@@ -393,6 +408,7 @@ export class Scene3D {
       const k = this.ringR * (1 + 0.06 * Math.sin(this.clock * 4));
       this.ring.scale.set(k, k, k); this.ring.material.opacity = 0.55 + 0.3 * Math.sin(this.clock * 4);
     }
+    this.stepTween(dt);
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
     this.labels.render(this.scene, this.camera);
@@ -404,7 +420,7 @@ export class Scene3D {
     if (w) {
       const g = w.c.getContext('2d');
       g.fillStyle = '#04121f'; g.fillRect(0, 0, 256, 160);
-      g.fillStyle = '#67e8f9'; g.font = 'bold 18px sans-serif'; g.fillText('WIQ-101  DEBIT', 12, 26);
+      g.fillStyle = '#67e8f9'; g.font = 'bold 18px sans-serif'; g.fillText('WIQ-101  FLOW', 12, 26);
       g.font = 'bold 46px sans-serif'; g.fillText(s.D_calculated.toFixed(1), 12, 78);
       g.font = '18px sans-serif'; g.fillText('t/h', 196, 78);
       g.fillStyle = '#cbd5e1'; g.fillText('Σ ' + s.M_totalized.toFixed(3) + ' t', 12, 110); g.fillText('V ' + s.V_measured.toFixed(2) + ' m/s', 12, 136);
@@ -416,9 +432,9 @@ export class Scene3D {
       const g = m.c.getContext('2d');
       g.fillStyle = '#04121f'; g.fillRect(0, 0, 256, 160);
       g.font = 'bold 22px sans-serif';
-      g.fillStyle = P.cv1.u.running ? '#4ade80' : '#94a3b8'; g.fillText('M-101 ' + (P.cv1.u.running ? 'MARCHE' : 'ARRET'), 12, 50);
-      g.fillStyle = P.cv2.u.running ? '#4ade80' : '#94a3b8'; g.fillText('M-102 ' + (P.cv2.u.running ? 'MARCHE' : 'ARRET'), 12, 90);
-      g.fillStyle = P.interlock ? '#f59e0b' : '#67e8f9'; g.font = '18px sans-serif'; g.fillText(P.interlock ? 'VERROUILLAGE' : 'PERMISSIF OK', 12, 132);
+      g.fillStyle = P.cv1.u.running ? '#4ade80' : '#94a3b8'; g.fillText('M-101 ' + (P.cv1.u.running ? 'RUN' : 'STOP'), 12, 50);
+      g.fillStyle = P.cv2.u.running ? '#4ade80' : '#94a3b8'; g.fillText('M-102 ' + (P.cv2.u.running ? 'RUN' : 'STOP'), 12, 90);
+      g.fillStyle = P.interlock ? '#f59e0b' : '#67e8f9'; g.font = '18px sans-serif'; g.fillText(P.interlock ? 'INTERLOCK' : 'PERMISSIVE OK', 12, 132);
       m.t.needsUpdate = true;
     }
   }

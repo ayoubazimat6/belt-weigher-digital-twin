@@ -1,96 +1,131 @@
-// Fondements mathématiques du modèle, liés aux tags et aux variables du simulateur.
-// live(P) renvoie l'équation avec les valeurs courantes substituées (LaTeX).
+// Mathematical basis of the model, linked to tags and simulator variables.
+// live(P) returns the equation with current simulated values substituted (LaTeX).
+// kind distinguishes the nature of each relation:
+//   'fundamental' : physical law or definition (holds whatever the equipment)
+//   'model'       : simplified behavioural model chosen for this PoC (assumption-dependent)
+//   'controller'  : functional model of the controller algorithm (not the real firmware)
+//   'validation'  : error indicators computed against the simulator's ground truth
+// params lists the assumed parameters (status H in the Assumptions table) used by the relation.
 import { G } from '../sim.js';
 
-const n = (v, d = 2) => (Number.isFinite(v) ? v : 0).toFixed(d).replace('.', '{,}');
+const n = (v, d = 2) => (Number.isFinite(v) ? v : 0).toFixed(d);
+const rel = (a, b) => (Math.abs(b) > 1e-6 ? (a - b) / b * 100 : 0);
+
+export const KIND = {
+  fundamental: { label: 'Fundamental relation', short: 'Fundamental', cls: 'k-fund' },
+  model: { label: 'Simplified behavioural model', short: 'Behavioural model', cls: 'k-model' },
+  controller: { label: 'Controller algorithm (functional model)', short: 'Controller model', cls: 'k-ctrl' },
+  validation: { label: 'Validation against simulated truth', short: 'Validation', cls: 'k-val' },
+};
 
 export const EQUATIONS = [
   {
-    id: 'flow', title: 'Débit massique', tags: ['WIQ-101', 'BS-101', 'SE-101', 'CV-101'], group: 'Calcul contrôleur',
-    tex: String.raw`D(t) = 3{,}6\,Q(t)\,V(t)`,
-    live: P => { const s = P.cv1.s, cut = s.Q_calibrated < P.cv1.p.ctrlCutoff; return cut ? String.raw`Q = ${n(s.Q_calibrated)} < Q_{min} = ${n(P.cv1.p.ctrlCutoff, 1)} \;\Rightarrow\; D = \mathbf{0}\ \text{t/h}` : String.raw`D = 3{,}6 \times ${n(s.Q_calibrated)} \times ${n(s.V_used, 3)} = \mathbf{${n(s.D_calculated, 1)}}\ \text{t/h}`; },
-    vars: [['D', 'Débit massique', 't/h', 'D_calculated'], ['Q', 'Charge linéique étalonnée', 'kg/m', 'Q_calibrated'], ['V', 'Vitesse utilisée par le calcul', 'm/s', 'V_used'], ['3{,}6', 'kg/s → t/h', '', null]],
-    assume: 'Q et V mesurés au même endroit et au même instant ; pas de compensation d’inclinaison.',
-    meaning: 'Le débit est le produit de ce que pèse un mètre de bande par le nombre de mètres qui défilent chaque seconde.',
+    id: 'flow', title: 'Mass flow rate', tags: ['WIQ-101', 'BS-101', 'SE-101', 'CV-101'], kind: 'fundamental', nodes: ['c:D'],
+    tex: String.raw`D(t) = 3.6\,Q(t)\,V(t)`,
+    live: P => { const s = P.cv1.s, cut = s.Q_calibrated < P.cv1.p.ctrlCutoff; return cut ? String.raw`Q = ${n(s.Q_calibrated)} < Q_{min} = ${n(P.cv1.p.ctrlCutoff, 1)} \;\Rightarrow\; D = \mathbf{0}\ \text{t/h}` : String.raw`D = 3.6 \times ${n(s.Q_calibrated)} \times ${n(s.V_used, 3)} = \mathbf{${n(s.D_calculated, 1)}}\ \text{t/h}`; },
+    vars: [['D', 'Mass flow rate', 't/h', 'D_calculated'], ['Q', 'Calibrated belt loading', 'kg/m', 'Q_calibrated'], ['V', 'Speed used by the calculation', 'm/s', 'V_used'], ['3.6', 'kg/s → t/h', '', null]],
+    params: ['ctrlCutoff'],
+    assume: 'Q and V measured at the same place and time; no inclination compensation.',
+    meaning: 'Flow is the mass of one metre of belt multiplied by the number of metres passing each second.',
   },
   {
-    id: 'total', title: 'Totalisation', tags: ['WIQ-101'], group: 'Calcul contrôleur',
+    id: 'total', title: 'Totalization', tags: ['WIQ-101'], kind: 'fundamental', nodes: ['c:M'],
     tex: String.raw`M(t) = \int_0^t \frac{D(\tau)}{3600}\,d\tau \;\;\Rightarrow\;\; M_{k+1} = M_k + \frac{D_k\,\Delta t}{3600}`,
-    live: P => { const s = P.cv1.s; return String.raw`M = \mathbf{${n(s.M_totalized, 3)}}\ \text{t} \quad (\text{théorique } ${n(s.M_theo, 3)}\ \text{t},\ \varepsilon_M = ${n(s.errMrel, 2)}\,\%)`; },
-    vars: [['M', 'Masse totalisée', 't', 'M_totalized'], ['D_k', 'Débit à l’instant k', 't/h', 'D_calculated'], ['\\Delta t', 'Pas d’intégration', 's', null]],
-    assume: 'Intégration rectangulaire à 50 Hz ; débits négatifs non totalisés ; seuil faible charge configurable.',
-    meaning: 'Chaque pas de temps ajoute la masse passée pendant Δt. Une petite erreur de débit permanente devient un écart de tonnage qui grandit.',
+    live: P => { const s = P.cv1.s; return String.raw`M = \mathbf{${n(s.M_totalized, 3)}}\ \text{t} \quad (\text{true } ${n(s.M_theo, 3)}\ \text{t},\ \varepsilon_M = ${n(s.errMrel, 2)}\,\%)`; },
+    vars: [['M', 'Totalized mass', 't', 'M_totalized'], ['D_k', 'Flow rate at step k', 't/h', 'D_calculated'], ['\\Delta t', 'Integration step', 's', null]],
+    params: [],
+    assume: 'Rectangular integration at 50 Hz; negative flow not totalized.',
+    meaning: 'Each time step adds the mass passed during Δt. A small permanent flow error becomes a growing tonnage error.',
   },
   {
-    id: 'force', title: 'Effort et charge linéique', tags: ['BS-101', 'CV-101'], group: 'Modèle physique',
-    tex: String.raw`F_m = g\int q(x)\,w(x)\,dx, \qquad Q = \frac{F_m}{g\,L_w}, \qquad L_w = n\,a`,
-    live: P => { const s = P.cv1.s; return String.raw`Q = \frac{${n(s.Fm, 0)}}{${n(G, 2)} \times ${n(s.Lw, 2)}} = \mathbf{${n(s.Q_real)}}\ \text{kg/m}`; },
-    vars: [['F_m', 'Effort dû à la matière', 'N', 'Fm'], ['w(x)', 'Fonction d’influence trapézoïdale du pont', '–', null], ['L_w', 'Longueur effective de pesage', 'm', 'Lw'], ['n,\\,a', 'Rouleaux peseurs, entraxe', '–, m', null]],
-    assume: 'Rouleaux peseurs suspendus, rouleaux fixes à ± un entraxe, bande sans raideur. Géométrie réelle à confirmer.',
-    meaning: 'Le pont ne voit pas un point mais une zone : la matière commence à peser un entraxe avant le premier rouleau peseur.',
-  },
-  {
-    id: 'share', title: 'Répartition sur les cellules', tags: ['WE-101A', 'WE-101B', 'BS-101'], group: 'Modèle physique',
-    tex: String.raw`F_A = \tfrac{F_0}{2} + s\,F_m,\quad F_B = \tfrac{F_0}{2} + (1-s)\,F_m,\quad s = \tfrac12 + \tfrac{e}{B}`,
-    live: P => { const s = P.cv1.s; return String.raw`F_A = ${n(s.F1, 0)}\ \text{N},\ F_B = ${n(s.F2, 0)}\ \text{N},\ s = ${n(s.shareL, 3)}`; },
-    vars: [['F_0', 'Tare (pont + bande) + encrassement', 'N', null], ['e', 'Excentrement latéral de la bande', 'm', null], ['B', 'Largeur de bande', 'm', null]],
-    assume: 'Répartition linéaire entre deux cellules ; la somme est insensible à e si les gains sont égaux.',
-    meaning: 'Un désalignement ne fausse le pesage que s’il se combine à un écart de sensibilité entre cellules.',
-  },
-  {
-    id: 'cell', title: 'Signal de cellule de charge', tags: ['WE-101A', 'WE-101B', 'JB-101'], group: 'Modèle instrument',
-    tex: String.raw`u_i = \frac{m_i}{C}\,S\,U_{exc}\,(1+\gamma_i) + b_i(t) + n_i(t)`,
-    live: P => { const s = P.cv1.s; return String.raw`u_A = ${n(s.mv1, 3)}\ \text{mV},\quad u_B = ${n(s.mv2, 3)}\ \text{mV}\quad (\text{PE } ${n(s.fs, 0)}\ \text{mV})`; },
-    vars: [['u_i', 'Signal de la cellule i', 'mV', null], ['C', 'Capacité nominale', 'kg', null], ['S', 'Sensibilité', 'mV/V', null], ['U_{exc}', 'Alimentation', 'V', null], ['\\gamma_i,\\,b_i,\\,n_i', 'Erreur de gain, dérive, bruit', '–, mV, mV', null]],
-    assume: 'Cellule linéaire ; capacité 200 kg, 2 mV/V, 10 V supposés.',
-    meaning: 'Quelques millivolts portent toute l’information : une dérive de 0,01 mV équivaut déjà à environ 0,1 kg.',
-  },
-  {
-    id: 'scale', title: 'Mise à l’échelle et zéro', tags: ['WIQ-101', 'JB-101'], group: 'Calcul contrôleur',
-    tex: String.raw`m_{brut} = \sum_i \frac{u_i}{S\,U_{exc}}\,C, \qquad Q_{raw} = \frac{m_{brut} - m_0}{L_w^{cfg}}`,
-    live: P => { const s = P.cv1.s; return String.raw`Q_{raw} = \frac{${n(s.gross)} - ${n(s.zeroCal)}}{${n(P.cv1.p.ctrlLw)}} = ${n(s.Q_raw)}\ \text{kg/m}`; },
-    vars: [['m_0', 'Tare mémorisée au dernier zéro', 'kg', 'zeroCal'], ['L_w^{cfg}', 'Longueur effective configurée', 'm', null]],
-    assume: 'La tare est mesurée bande vide sur un tour complet de bande.',
-    meaning: 'Tout ce qui s’ajoute au pont après le zéro (encrassement, dérive) est compté comme de la matière.',
-  },
-  {
-    id: 'filter', title: 'Filtrage et étalonnage', tags: ['WIQ-101'], group: 'Calcul contrôleur',
-    tex: String.raw`Q_{f,k} = Q_{f,k-1} + \frac{\Delta t}{\tau}\,(Q_{raw,k} - Q_{f,k-1}), \qquad Q_{cal} = k_{span}\,Q_f`,
-    live: P => { const s = P.cv1.s; return String.raw`Q_{raw} = ${n(s.Q_raw)} \;\rightarrow\; Q_f = ${n(s.Q_filtered)} \;\rightarrow\; Q_{cal} = \mathbf{${n(s.Q_calibrated)}}\ \text{kg/m}`; },
-    vars: [['\\tau', 'Constante de temps du filtre', 's', null], ['k_{span}', 'Facteur d’étalonnage', '–', null]],
-    assume: 'Filtre passe-bas du 1er ordre choisi pour le modèle ; l’algorithme du contrôleur réel n’est pas reproduit.',
-    meaning: 'Le filtre lisse vibrations et bruit mais retarde la réponse aux variations de charge.',
-  },
-  {
-    id: 'speed', title: 'Mesure de vitesse', tags: ['SE-101', 'CV-101'], group: 'Modèle instrument',
-    tex: String.raw`f = \frac{V\,(1-g_s)\,N}{\pi\,d}, \qquad V_{mes} = \frac{n_{imp}}{T_g}\cdot\frac{\pi\,d}{N}`,
-    live: P => { const s = P.cv1.s; return String.raw`f = ${n(s.freq, 0)}\ \text{Hz} \;\Rightarrow\; V_{mes} = \mathbf{${n(s.V_measured, 3)}}\ \text{m/s}\ (\text{réelle } ${n(s.V_real, 3)})`; },
-    vars: [['N', 'Impulsions par tour', 'imp/tr', null], ['d', 'Diamètre de la roue', 'm', null], ['g_s', 'Glissement de la roue', '–', null], ['T_g', 'Fenêtre de comptage', 's', null]],
-    assume: 'Roue de mesure sur le brin de retour, comptage sur fenêtre fixe (quantification ±1 impulsion).',
-    meaning: 'Un glissement de 1 % de la roue sous-estime directement le débit de 1 %.',
-  },
-  {
-    id: 'transport', title: 'Transport de la matière', tags: ['CV-101', 'HO-101', 'CV-102'], group: 'Modèle physique',
+    id: 'transport', title: 'Material transport', tags: ['CV-101', 'HO-101', 'CV-102'], kind: 'fundamental', nodes: [],
     tex: String.raw`\frac{\partial q}{\partial t} + V\,\frac{\partial q}{\partial x} = 0, \qquad t_r = \frac{x_w - x_f}{V}`,
     live: P => { const p = P.cv1.p, v = Math.max(P.cv1.s.V_real, 0.01); return String.raw`t_r = \frac{${n(p.bridgePos, 1)} - ${n(p.feedPos, 1)}}{${n(v, 2)}} = ${n((p.bridgePos - p.feedPos) / v, 1)}\ \text{s}`; },
-    vars: [['q(x,t)', 'Charge le long de la bande', 'kg/m', null], ['x_w,\\,x_f', 'Positions pont / chargement', 'm', null]],
-    assume: 'Matière solidaire de la bande (pas de glissement ni de recul).',
-    meaning: 'Le pont voit un changement de chargement avec un retard égal au temps de parcours.',
+    vars: [['q(x,t)', 'Loading along the belt', 'kg/m', null], ['x_w,\\,x_f', 'Weighbridge / feed positions', 'm', null]],
+    params: ['bridgePos', 'feedPos'],
+    assume: 'Material moves with the belt (no slip or rollback).',
+    meaning: 'The weighbridge sees a loading change after a delay equal to the travel time.',
   },
   {
-    id: 'transfer', title: 'Transfert vers CV-102', tags: ['CH-102', 'CV-102'], group: 'Modèle physique',
+    id: 'force', title: 'Weighbridge force and belt loading', tags: ['BS-101', 'CV-101'], kind: 'model', nodes: ['v:F'],
+    tex: String.raw`F_m = g\int q(x)\,w(x)\,dx, \qquad Q = \frac{F_m}{g\,L_w}, \qquad L_w = n\,a`,
+    live: P => { const s = P.cv1.s; return String.raw`Q = \frac{${n(s.Fm, 0)}}{${n(G, 2)} \times ${n(s.Lw, 2)}} = \mathbf{${n(s.Q_real)}}\ \text{kg/m}`; },
+    vars: [['F_m', 'Force due to material', 'N', 'Fm'], ['w(x)', 'Trapezoidal influence function', '–', null], ['L_w', 'Effective weighing length', 'm', 'Lw'], ['n,\\,a', 'Weigh idlers, idler spacing', '–, m', null]],
+    params: ['nWeighIdlers', 'idlerSpacing'],
+    assume: 'Suspended weigh idlers, fixed idlers at ± one spacing, belt without stiffness. Real geometry to be confirmed.',
+    meaning: 'The weighbridge sees a zone, not a point: material starts to weigh one spacing before the first weigh idler.',
+  },
+  {
+    id: 'share', title: 'Load sharing between cells', tags: ['WE-101A', 'WE-101B', 'BS-101'], kind: 'model', nodes: ['v:F'],
+    tex: String.raw`F_A = \tfrac{F_0}{2} + s\,F_m,\quad F_B = \tfrac{F_0}{2} + (1-s)\,F_m,\quad s = \tfrac12 + \tfrac{e}{B}`,
+    live: P => { const s = P.cv1.s; return String.raw`F_A = ${n(s.F1, 0)}\ \text{N},\ F_B = ${n(s.F2, 0)}\ \text{N},\ s = ${n(s.shareL, 3)}`; },
+    vars: [['F_0', 'Tare (weighbridge + belt) + buildup', 'N', null], ['e', 'Lateral belt offset', 'm', null], ['B', 'Belt width', 'm', null]],
+    params: ['beltWidth', 'bridgeDead'],
+    assume: 'Linear sharing between two cells; the sum is insensitive to e when gains are equal.',
+    meaning: 'Misalignment only biases weighing when combined with a sensitivity mismatch between cells.',
+  },
+  {
+    id: 'cell', title: 'Load cell signal', tags: ['WE-101A', 'WE-101B', 'JB-101'], kind: 'model', nodes: ['v:mV'],
+    tex: String.raw`u_i = \frac{m_i}{C}\,S\,U_{exc}\,(1+\gamma_i) + b_i(t) + n_i(t)`,
+    live: P => { const s = P.cv1.s; return String.raw`u_A = ${n(s.mv1, 3)}\ \text{mV},\quad u_B = ${n(s.mv2, 3)}\ \text{mV}\quad (\text{FS } ${n(s.fs, 0)}\ \text{mV})`; },
+    vars: [['u_i', 'Signal of cell i', 'mV', null], ['C', 'Rated capacity', 'kg', null], ['S', 'Sensitivity', 'mV/V', null], ['U_{exc}', 'Excitation', 'V', null], ['\\gamma_i,\\,b_i,\\,n_i', 'Gain error, drift, noise', '–, mV, mV', null]],
+    params: ['cellCap', 'cellSens', 'cellExc'],
+    assume: 'Linear cell; 200 kg capacity, 2 mV/V, 10 V assumed.',
+    meaning: 'A few millivolts carry all the information: a 0.01 mV drift already equals about 0.1 kg.',
+  },
+  {
+    id: 'speed', title: 'Speed measurement', tags: ['SE-101', 'CV-101'], kind: 'model', nodes: ['v:f', 'v:V'],
+    tex: String.raw`f = \frac{V\,(1-g_s)\,N}{\pi\,d}, \qquad V_{meas} = \frac{n_{p}}{T_g}\cdot\frac{\pi\,d}{N}`,
+    live: P => { const s = P.cv1.s; return String.raw`f = ${n(s.freq, 0)}\ \text{Hz} \;\Rightarrow\; V_{meas} = \mathbf{${n(s.V_measured, 3)}}\ \text{m/s}\ (\text{true } ${n(s.V_real, 3)})`; },
+    vars: [['N', 'Pulses per revolution', 'p/rev', null], ['d', 'Wheel diameter', 'm', null], ['g_s', 'Wheel slip', '–', null], ['T_g', 'Counting gate time', 's', null]],
+    params: ['wheelDiam', 'ppr', 'gateTime'],
+    assume: 'Measuring wheel on the return belt, fixed-gate counting (±1 pulse quantization).',
+    meaning: 'A 1 % wheel slip directly underestimates the flow rate by 1 %.',
+  },
+  {
+    id: 'transfer', title: 'Transfer to CV-102', tags: ['CH-102', 'CV-102'], kind: 'model', nodes: [],
     tex: String.raw`q_2 = \frac{\dot m_1}{V_2}`,
     live: P => String.raw`q_2 = \frac{${n(P.chute, 2)}\ \text{kg/s}}{${n(Math.max(P.cv2.s.V_real, 0.01), 2)}\ \text{m/s}} = ${n(P.cv2.s.V_real > 0.05 ? P.chute / P.cv2.s.V_real : 0)}\ \text{kg/m}`,
-    vars: [['\\dot m_1', 'Débit déchargé par CV-101', 'kg/s', null], ['V_2', 'Vitesse de CV-102', 'm/s', null]],
-    assume: 'Goulotte modélisée par un retard du 1er ordre de 0,4 s.',
-    meaning: 'Le même débit se répartit sur une bande plus rapide : la charge linéique diminue.',
+    vars: [['\\dot m_1', 'Flow discharged by CV-101', 'kg/s', null], ['V_2', 'CV-102 speed', 'm/s', null]],
+    params: [],
+    assume: 'Chute modelled as a 0.4 s first-order lag.',
+    meaning: 'The same flow spreads over a faster belt, so the belt loading decreases.',
   },
   {
-    id: 'error', title: 'Indicateurs d’erreur', tags: ['WIQ-101'], group: 'Validation',
+    id: 'scale', title: 'Scaling and zero', tags: ['WIQ-101', 'JB-101'], kind: 'controller', nodes: ['c:Q'],
+    tex: String.raw`m_{gross} = \sum_i \frac{u_i}{S\,U_{exc}}\,C, \qquad Q_{raw} = \frac{m_{gross} - m_0}{L_w^{cfg}}`,
+    live: P => { const s = P.cv1.s; return String.raw`Q_{raw} = \frac{${n(s.gross)} - ${n(s.zeroCal)}}{${n(P.cv1.p.ctrlLw)}} = ${n(s.Q_raw)}\ \text{kg/m}`; },
+    vars: [['m_0', 'Tare stored at the last zero', 'kg', 'zeroCal'], ['L_w^{cfg}', 'Configured effective length', 'm', null]],
+    params: ['ctrlLw'],
+    assume: 'Tare measured on an empty belt over one full belt revolution.',
+    meaning: 'Anything added to the weighbridge after the zero (buildup, drift) is counted as material.',
+  },
+  {
+    id: 'filter', title: 'Filtering and calibration', tags: ['WIQ-101'], kind: 'controller', nodes: ['c:Q'],
+    tex: String.raw`Q_{f,k} = Q_{f,k-1} + \frac{\Delta t}{\tau}\,(Q_{raw,k} - Q_{f,k-1}), \qquad Q_{cal} = k_{span}\,Q_f`,
+    live: P => { const s = P.cv1.s; return String.raw`Q_{raw} = ${n(s.Q_raw)} \;\rightarrow\; Q_f = ${n(s.Q_filtered)} \;\rightarrow\; Q_{cal} = \mathbf{${n(s.Q_calibrated)}}\ \text{kg/m}`; },
+    vars: [['\\tau', 'Filter time constant', 's', null], ['k_{span}', 'Calibration factor', '–', null]],
+    params: ['ctrlTau', 'ctrlSpan'],
+    assume: 'First-order low-pass filter chosen for the model; the real controller algorithm is not reproduced.',
+    meaning: 'The filter smooths vibration and noise but delays the response to load changes.',
+  },
+  {
+    id: 'propagation', title: 'Error propagation to flow and mass', tags: ['WE-101A', 'WE-101B', 'SE-101', 'WIQ-101'], kind: 'validation', nodes: ['c:D', 'c:M'],
+    tex: String.raw`\varepsilon_Q \approx \frac{\Delta m_0 + \textstyle\sum_i \gamma_i m_i}{Q\,L_w}, \qquad \varepsilon_D \approx \varepsilon_Q + \varepsilon_V, \qquad \varepsilon_M = \frac{\int \varepsilon_D\,D\,dt}{\int D\,dt}`,
+    live: P => { const s = P.cv1.s, eQ = rel(s.Q_calibrated, s.Q_real), eV = rel(s.V_used, s.V_real); return String.raw`\varepsilon_Q = ${n(eQ, 2)}\,\% \;+\; \varepsilon_V = ${n(eV, 2)}\,\% \;\Rightarrow\; \varepsilon_D = \mathbf{${n(s.errDrel, 2)}\,\%},\ \ \varepsilon_M = ${n(s.errMrel, 2)}\,\%`; },
+    vars: [['\\varepsilon_Q', 'Relative belt-loading error (load cells)', '%', 'epsQ'], ['\\varepsilon_V', 'Relative speed error (speed sensor)', '%', 'epsV'], ['\\Delta m_0', 'Zero offset since last zero (drift, buildup)', 'kg', 'dm0'], ['\\gamma_A', 'Gain error of cell A', '–', 'gamma']],
+    params: [],
+    assume: 'First-order (small-error) linearization; filter lag adds a transient term not shown here.',
+    meaning: 'Load-cell and speed errors add up in the flow rate, and the totalizer accumulates them over time.',
+  },
+  {
+    id: 'error', title: 'Error indicators', tags: ['WIQ-101'], kind: 'validation', nodes: [],
     tex: String.raw`\varepsilon_D = \frac{D_{cal} - D_{th}}{D_{th}}, \qquad \varepsilon_M = \frac{M_{tot} - M_{th}}{M_{th}}`,
     live: P => { const s = P.cv1.s; return String.raw`\varepsilon_D = ${n(s.errDrel, 2)}\,\%, \qquad \varepsilon_M = ${n(s.errMrel, 2)}\,\%`; },
-    vars: [['D_{th}', 'Débit théorique (Q réel × V réelle)', 't/h', 'D_theo'], ['M_{th}', 'Masse théorique', 't', 'M_theo']],
-    assume: 'Aucun seuil de conformité : pas de spécification constructeur ni d’exigence métrologique confirmée.',
-    meaning: 'Comparer la valeur « vue » par le contrôleur à la vérité du simulateur isole l’effet de chaque perturbation.',
+    vars: [['D_{th}', 'True flow (actual Q × actual V)', 't/h', 'D_theo'], ['M_{th}', 'True mass', 't', 'M_theo']],
+    params: [],
+    assume: 'No conformity threshold: no manufacturer specification or confirmed metrological requirement.',
+    meaning: 'Comparing what the controller "sees" with the simulator truth isolates the effect of each perturbation.',
   },
 ];
+export const EQ = Object.fromEntries(EQUATIONS.map(e => [e.id, e]));

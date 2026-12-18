@@ -1,6 +1,6 @@
-// Installation simulée : CV-101 (équipé de la bascule intégratrice BS-101)
-// déverse dans CV-102 par la goulotte de transfert CH-102.
-// Verrouillage séquentiel (hypothèse) : CV-101 ne peut tourner que si CV-102 tourne.
+// Simulated plant: CV-101 (fitted with belt scale BS-101)
+// discharges into CV-102 through transfer chute CH-102.
+// Sequence interlock (assumption): CV-101 may only run while CV-102 runs.
 import { Simulator, DT } from './sim.js';
 import { defaultParams, defaultInputs } from './params.js';
 
@@ -10,7 +10,7 @@ export class Plant {
   constructor(p1 = {}, u1 = {}) {
     this.cv1 = new Simulator({ ...defaultParams(), ...p1 }, { ...defaultInputs(), ...u1 });
     this.cv2 = new Simulator({ ...defaultParams(), ...CV2_PARAMS }, { ...defaultInputs(), profile: 'external', vSet: 2.5, cellNoise: 0 });
-    this.chute = 0;            // débit lissé dans la goulotte, kg/s
+    this.chute = 0;            // smoothed chute flow, kg/s
     this.interlock = false;
     this.cv1.recordExtra = () => {
       const s2 = this.cv2.s;
@@ -22,15 +22,15 @@ export class Plant {
 
   step(dt = DT) {
     const c1 = this.cv1, c2 = this.cv2;
-    // verrouillage séquentiel aval → amont
+    // downstream → upstream sequence interlock
     const lock = !c2.u.running;
     if (lock !== this.interlock) {
       this.interlock = lock;
-      c1.log(lock ? 'alarm' : 'info', lock ? 'Verrouillage : CV-102 arrêté, CV-101 non autorisé' : 'Verrouillage levé : CV-102 en marche');
+      c1.log(lock ? 'alarm' : 'info', lock ? 'Interlock: CV-102 stopped, CV-101 not permitted' : 'Interlock cleared: CV-102 running');
     }
-    if (lock && c1.u.running) { c1.u.running = false; c1.log('alarm', 'Arrêt de CV-101 par verrouillage séquentiel'); }
+    if (lock && c1.u.running) { c1.u.running = false; c1.log('alarm', 'CV-101 stopped by sequence interlock'); }
     c1.step(dt);
-    // goulotte de transfert : temps de séjour ~0,4 s (hypothèse)
+    // transfer chute: residence time ~0.4 s (assumption)
     this.chute += (c1.outRate - this.chute) * Math.min(1, dt / 0.4);
     c2.u.qExt = c2.vReal > 0.05 ? this.chute / c2.vReal : 0;
     c2.step(dt);
@@ -38,7 +38,7 @@ export class Plant {
 
   reset() { this.cv1.reset(); this.cv2.reset(); this.chute = 0; this.interlock = false; }
 
-  // perturbations actives (pour le graphe et le diagnostic)
+  // active perturbations (for the graph and diagnostics)
   activeFaults() {
     const u = this.cv1.u, f = [];
     if (u.vibAmp > 0) f.push('vib');

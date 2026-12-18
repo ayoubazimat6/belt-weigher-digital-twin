@@ -1,6 +1,6 @@
 # Belt Weigher Digital Twin: project summary
 
-*Status on 18 December 2026, version v0.3*
+*Status on 18 December 2026, version v0.4*
 
 Live demo: [Belt Weigher Digital Twin](https://claude.ai/artifact/Dkyi2JtCMPHHQgzhveDwdZ) (private to you until you share it)
 Source code: `poc-digital-twin/` in the project files, and a local git repository with 3 commits.
@@ -57,6 +57,16 @@ Build a concrete, runnable and extensible proof of concept of a digital twin for
 - **Fully generic content**: all company, site and vendor names were removed from the app, the data and the docs. The site is now "Site de démonstration", "Unité 100", "Ligne de convoyage".
 - Fix: the graph and the P&ID no longer collapse on narrow screens.
 
+### v0.4: engineering demonstration release
+- **English-only interface** (navigation, asset register, graph relations, diagnostics, scenarios, equations, reports).
+- **Engineering Overview** (default screen) with four synchronized perspectives for a 16:9 recording: knowledge graph (top), 3D assets (centre), engineering schematic (bottom), physics model + error propagation + trends (right).
+- **Single asset identifier** across every view. Selecting an asset highlights the 3D component, graph node, schematic symbol, metadata card, signals and equations.
+- **Graph relations in engineering English** (`PART_OF`, `MEASURES`, `FEEDS`, `HAS_SIGNAL`, `USED_IN_CALCULATION`, `MAY_CAUSE`…), with causal links marked as hypotheses. The node panel shows engineering function, relationships, associated signals and model dependencies.
+- **Engineering drawing** with border zones, title block, legend and notes, labelled "Illustrative Engineering Schematic — Not an As-Built P&ID", plus a dedicated drawing view.
+- **Physics model** labelled "Illustrative Physics-Based Model — Not Site-Validated". Each equation is typed (fundamental, behavioural model, controller model, validation) and lists its assumed parameters. A live error-propagation chain is shown, and focus mode is now animated.
+- **Presentation Mode**: deterministic 60-second sequence with Start / Pause / Reset, cues fired on the simulation clock (see `docs/DEMO.md`).
+- Permanent indicator "Digital Twin PoC | Simulated Data".
+
 ## 3. How it is built
 
 | Area | Choice |
@@ -72,6 +82,7 @@ Main files: `js/sim.js` (engine), `js/plant.js` (two-conveyor plant), `js/params
 
 ## 4. Verification
 - All 14 engine tests pass.
+- The 60-second demo was run end to end several times with identical simulated results (totalized mass 3.01807 t at 60 s on every run).
 - Every view was checked in a headless browser at desktop (1600 px) and narrow (900 px) widths: selection sync, fault injection (alarm, badge, amber tags and graph halo), diagnostics, trends, P&ID, equations and the graph views.
 - The diagnostic rules detect the zero-drift scenario (about 0.6 kg/min) and the electrical-noise scenario.
 
